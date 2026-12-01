@@ -1,0 +1,279 @@
+package main
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	tfjson "github.com/hashicorp/terraform-json"
+	tfaddr "github.com/hashicorp/terraform-registry-address"
+	"github.com/terraform-linters/tflint-plugin-sdk/logger"
+	"github.com/terraform-linters/tflint-plugin-sdk/tflint"
+	"github.com/zclconf/go-cty/cty"
+)
+
+type (
+	resourceName   struct{ typ, name string }
+	resourceConfig struct {
+		provider hcl.Expression
+		bodies   []hcl.Body
+	}
+	providerSource struct {
+		address  string
+		evaluate func() string
+	}
+	module struct {
+		dir       string
+		resources map[resourceName]resourceConfig
+		providers map[string]providerSource
+	}
+)
+
+func readModule(runner tflint.Runner) (module, error) {
+	files, err := runner.GetFiles()
+	if err != nil {
+		return module{}, fmt.Errorf("reading module files: %w", err)
+	}
+
+	mod := module{resources: make(map[resourceName]resourceConfig), providers: make(map[string]providerSource)}
+	// Terraform applies override files last, in lexical order within each group.
+	paths := slices.Sorted(maps.Keys(files))
+	if len(paths) == 0 {
+		return mod, nil
+	}
+
+	mod.dir = filepath.Dir(paths[0])
+
+	var primary, overrides []string
+
+	for _, path := range paths {
+		base := strings.TrimSuffix(filepath.Base(path), ".json")
+		if base == "override.tf" || strings.HasSuffix(base, "_override.tf") {
+			overrides = append(overrides, path)
+		} else {
+			primary = append(primary, path)
+		}
+	}
+
+	for _, path := range append(primary, overrides...) {
+		content, _, diags := files[path].Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
+			{Type: "resource", LabelNames: []string{"type", "name"}}, {Type: "terraform"},
+		}})
+		if diags.HasErrors() {
+			return mod, fmt.Errorf("reading %s: %w", path, diags)
+		}
+
+		for _, block := range content.Blocks {
+			if block.Type == "resource" {
+				err = mod.addResource(block)
+			} else {
+				err = mod.addRequiredProviders(runner, block.Body)
+			}
+
+			if err != nil {
+				return mod, err
+			}
+		}
+	}
+
+	return mod, nil
+}
+
+func (m module) addRequiredProviders(runner tflint.Runner, body hcl.Body) error {
+	settings, _, diags := body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "required_providers"}}})
+	if diags.HasErrors() {
+		return fmt.Errorf("reading Terraform settings: %w", diags)
+	}
+
+	for _, required := range settings.Blocks {
+		attrs, diags := required.Body.JustAttributes()
+		if diags.HasErrors() {
+			return fmt.Errorf("reading provider requirements: %w", diags)
+		}
+
+		for local, attr := range attrs {
+			m.providers[local] = requiredProvider(runner, local, attr.Expr)
+		}
+	}
+
+	return nil
+}
+
+// Terraform separates resource meta-arguments before merging the escape block
+// into the same declaration. File overrides apply to that combined body.
+func (m module) addResource(block *hcl.Block) error {
+	meta, body, diags := block.Body.PartialContent(&hcl.BodySchema{
+		Attributes: []hcl.AttributeSchema{{Name: "count"}, {Name: "for_each"}, {Name: "provider"}, {Name: "depends_on"}},
+		Blocks: []hcl.BlockHeaderSchema{
+			{Type: "locals"},
+			{Type: "lifecycle"},
+			{Type: "connection"},
+			{Type: "provisioner", LabelNames: []string{"type"}},
+			{Type: "_"},
+		},
+	})
+	if diags.HasErrors() {
+		return fmt.Errorf("reading resource %s.%s: %w", block.Labels[0], block.Labels[1], diags)
+	}
+
+	name := resourceName{block.Labels[0], block.Labels[1]}
+
+	resource := m.resources[name]
+	if attr := meta.Attributes["provider"]; attr != nil {
+		resource.provider = attr.Expr
+	}
+
+	for _, escaped := range meta.Blocks.OfType("_") {
+		body = hcl.MergeBodies([]hcl.Body{body, escaped.Body})
+	}
+
+	resource.bodies = append(resource.bodies, body)
+	m.resources[name] = resource
+
+	return nil
+}
+
+func impliedProvider(local string) string {
+	if local == "terraform" {
+		return "terraform.io/builtin/terraform"
+	}
+
+	return "registry.terraform.io/hashicorp/" + local
+}
+
+func requiredProvider(runner tflint.Runner, local string, requirement hcl.Expression) providerSource {
+	// Terraform takes the last source in an entry. Evaluate it only if the
+	// effective requirement survives overrides and is used by a resource.
+	pairs, _ := hcl.ExprMap(requirement)
+	for _, pair := range slices.Backward(pairs) {
+		key, diags := pair.Key.Value(nil)
+		if diags.HasErrors() || !key.RawEquals(cty.StringVal("source")) {
+			continue
+		}
+
+		if source, literal := literalString(pair.Value); literal {
+			return providerSource{address: canonicalProviderAddress(source)}
+		}
+
+		return providerSource{
+			evaluate: sync.OnceValue(func() string {
+				var address string
+
+				err := runner.EvaluateExpr(pair.Value, &address, nil)
+				if err != nil {
+					// The SDK also returns evaluation diagnostics as plain errors.
+					// This failure leaves only this provider's address unresolved.
+					logger.Debug("Skipping resources with an unresolved provider source", "provider", local, "error", err)
+
+					return ""
+				}
+
+				return canonicalProviderAddress(address)
+			}),
+		}
+	}
+
+	return providerSource{address: impliedProvider(local)}
+}
+
+func canonicalProviderAddress(value string) string {
+	addr, err := tfaddr.ParseProviderSource(value)
+	if err != nil {
+		return ""
+	}
+
+	if !addr.HasKnownNamespace() {
+		addr.Namespace = "hashicorp"
+	}
+
+	return addr.String()
+}
+
+func providerLocalName(resourceType string, providerRef hcl.Expression) string {
+	if providerRef == nil {
+		local, _, _ := strings.Cut(resourceType, "_")
+
+		return local
+	}
+
+	ref, diags := hcl.AbsTraversalForExpr(providerRef)
+	if !diags.HasErrors() {
+		return ref.RootName()
+	}
+
+	// Legacy native configurations can quote the traversal.
+	quoted, ok := literalString(providerRef)
+	if !ok {
+		return ""
+	}
+
+	at := providerRef.Range()
+
+	ref, diags = hclsyntax.ParseTraversalAbs([]byte(quoted), at.Filename, at.Start)
+	if diags.HasErrors() {
+		return ""
+	}
+
+	return ref.RootName()
+}
+
+func (m module) resourceSchema(resourceType string, providerRef hcl.Expression, schemas map[string]*tfjson.ProviderSchema) *tfjson.SchemaBlock {
+	local := providerLocalName(resourceType, providerRef)
+	if local == "" {
+		return nil
+	}
+
+	source, ok := m.providers[local]
+	if !ok {
+		source.address = impliedProvider(local)
+	}
+
+	if source.evaluate == nil {
+		provider := schemas[source.address]
+		if provider == nil || provider.ResourceSchemas[resourceType] == nil {
+			return nil
+		}
+
+		return provider.ResourceSchemas[resourceType].Block
+	}
+
+	// Terraform and TFLint may evaluate the same source with different
+	// inputs. Only one installed provider may claim this resource type.
+	var (
+		owner  string
+		schema *tfjson.Schema
+	)
+
+	for addr, provider := range schemas {
+		if candidate := provider.ResourceSchemas[resourceType]; candidate != nil {
+			if schema != nil {
+				return nil
+			}
+
+			owner, schema = addr, candidate
+		}
+	}
+
+	if schema == nil {
+		return nil
+	}
+
+	address := source.evaluate()
+	if address == "" {
+		return nil
+	}
+
+	if address != owner {
+		logger.Debug("Skipping resource because the computed provider source does not match the installed schema",
+			"resource_type", resourceType, "evaluated_provider", address, "schema_provider", owner)
+
+		return nil
+	}
+
+	return schema.Block
+}
