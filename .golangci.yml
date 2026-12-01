@@ -1,0 +1,53 @@
+version: "2"
+
+run:
+  build-tags: [integration]
+
+linters:
+  default: all
+  disable:
+    - depguard
+    - exhaustruct
+    - exhaustruct_v5
+    - funlen
+    - goconst
+    - gomodguard
+    - lll
+    - wsl
+  settings:
+    cyclop:
+      max-complexity: 20
+      package-average: 0
+    varnamelen:
+      ignore-names:
+        - i
+        - k
+        - ok
+        - r
+        - t
+        - v
+        - w
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - gochecknoglobals
+        path: ".*_test.go"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+  exclusions:
+    generated: lax
