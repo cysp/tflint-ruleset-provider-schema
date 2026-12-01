@@ -1,0 +1,52 @@
+{
+  "format_version": "1.0",
+  "provider_schemas": {
+    "registry.terraform.io/hashicorp/example": {
+      "resource_schemas": {
+        "example_item": {
+          "block": {
+            "attributes": {
+              "entries": {"optional": true, "type": ["list", ["object", {"field": "string"}]]},
+              "plain": {"optional": true, "type": "string"},
+              "tags": {"optional": true, "type": ["map", "string"]}
+            },
+            "block_types": {
+              "group": {
+                "nesting_mode": "list",
+                "block": {
+                  "block_types": {
+                    "inner": {
+                      "nesting_mode": "single",
+                      "block": {
+                        "attributes": {
+                          "options": {"optional": true, "type": ["map", ["set", ["object", {"field": "string"}]]]}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "example.org/vendor/other": {
+      "resource_schemas": {
+        "example_item": {"block": {"attributes": {
+          "entries": {"optional": true, "nested_type": {
+            "nesting_mode": "list",
+            "attributes": {
+              "alternate": {"optional": true, "type": "bool"},
+              "enabled": {"optional": true, "type": "bool"}
+            }
+          }},
+          "for_each": {"optional": true, "type": ["object", {"field": "bool"}]}
+        }}},
+        "example_setting": {"block": {"attributes": {
+          "config": {"optional": true, "type": ["object", {"enabled": "bool"}]}
+        }}}
+      }
+    }
+  }
+}

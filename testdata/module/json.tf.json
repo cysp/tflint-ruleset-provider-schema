@@ -1,0 +1,12 @@
+{
+  "resource": {
+    "example_item": {
+      "json": {
+        "entries": [
+          "${local.wide}",
+          {"${var.key}": true, "feild": "${var.key}"}
+        ]
+      }
+    }
+  }
+}
