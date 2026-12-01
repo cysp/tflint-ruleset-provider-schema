@@ -55,6 +55,12 @@ checksums, and the executable name, OS and architecture inside each ZIP.
 The verifier loads the host binary through TFLint and checks the plugin name
 and version.
 
+When changing Go or its dependencies, review the modules listed by `go version -m`
+on the release binaries and update [third-party notices](LICENSE-THIRD-PARTY.txt)
+for changes to their licenses, notices, and embedded code or data. Include
+applicable notices from the Go distribution. The snapshot check compares both
+license files in each archive with the repository copies.
+
 ### Publish a GitHub release
 
 1. Run [Prepare release PR](.github/workflows/prepare-release-pr.yml) on
