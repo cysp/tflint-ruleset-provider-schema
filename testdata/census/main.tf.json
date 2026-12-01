@@ -1,0 +1,29 @@
+{
+  "terraform": {
+    "required_providers": {
+      "census": {"source": "cysp/censusworkspace", "version": "= 0.0.6"}
+    }
+  },
+  "locals": {"key": "is_secret",
+            "wide": {"value": "projected", "extra": true}},
+  "resource": {
+    "censusworkspace_custom_api_destination": {
+      "json": {
+        "provider": "census.example",
+        "name": "example",
+        "credentials": {
+          "api_version": 1,
+          "webhook_url": "https://example.invalid/webhook",
+          "custom_headers": {
+            "x-example": {
+              "value": "placeholder",
+              "is_secert": true
+            },
+            "x-dynamic": {"value": "dynamic", "${local.key}": true},
+            "x-projection": "${local.wide}"
+          }
+        }
+      }
+    }
+  }
+}
