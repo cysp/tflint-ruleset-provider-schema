@@ -21,6 +21,9 @@ host="$(go env GOHOSTOS)_$(go env GOHOSTARCH)"
 diff -u <(printf '%s\n' "${archives[@]}") <(printf '%s\n' *.zip)
 shasum -a 256 "${archives[@]}" | diff -u - <(sort -k2 checksums.txt)
 for archive in "${archives[@]}"; do
+  for notice in LICENSE LICENSE-THIRD-PARTY.txt; do
+    unzip -p "$archive" "$notice" | cmp - "../$notice"
+  done
   binary=$project
   if [[ "$archive" == *_windows_* ]]; then
     binary+=.exe
