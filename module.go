@@ -29,6 +29,7 @@ type (
 	}
 	module struct {
 		dir       string
+		files     map[string]*hcl.File
 		locals    hcl.Attributes
 		resources map[resourceName]resourceConfig
 		providers map[string]providerSource
@@ -41,7 +42,12 @@ func readModule(runner tflint.Runner) (module, error) {
 		return module{}, fmt.Errorf("reading module files: %w", err)
 	}
 
-	mod := module{locals: hcl.Attributes{}, resources: make(map[resourceName]resourceConfig), providers: make(map[string]providerSource)}
+	mod := module{
+		files:     files,
+		locals:    hcl.Attributes{},
+		resources: make(map[resourceName]resourceConfig),
+		providers: make(map[string]providerSource),
+	}
 	// Terraform applies override files last, in lexical order within each group.
 	paths := slices.Sorted(maps.Keys(files))
 	if len(paths) == 0 {

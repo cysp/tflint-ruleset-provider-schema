@@ -4,7 +4,10 @@
       "json": {
         "entries": [
           "${local.wide}",
-          {"${var.key}": true, "feild": "${var.key}"}
+          {"${var.key}": true, "feild": "${var.key}"},
+          "${merge({field = \"value\", extra = true}, {})}",
+          "${merge(local.\u00e9, {})}",
+          "${merge(local.e\u0301, {})}"
         ]
       }
     }

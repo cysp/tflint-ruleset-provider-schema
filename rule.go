@@ -56,7 +56,7 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 
 	report := func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) }
 
-	reader := expressionReader{locals: mod.locals, resolved: map[string]shape{}}
+	reader := expressionReader{files: mod.files, locals: mod.locals, resolved: map[string]shape{}}
 
 	for name, resource := range mod.resources {
 		schema := mod.resourceSchema(name.typ, resource.provider, schemas.Schemas)
