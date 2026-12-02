@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"path/filepath"
 
 	"github.com/hashicorp/hcl/v2"
@@ -54,89 +53,30 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 		return err
 	}
 
-	report := func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) }
+	issues := discardedAttributes{}
+	scope := moduleScope(runner, mod)
+	reader := expressionReader{eval: scope.evaluate, moduleEval: scope.evaluate, files: mod.files, locals: mod.locals, resolved: map[string]shape{}}
 
-	reader := expressionReader{files: mod.files, locals: mod.locals, resolved: map[string]shape{}}
+	inspections := map[*tfjson.SchemaBlock]*resourceInspection{}
 
 	for name, resource := range mod.resources {
 		schema := mod.resourceSchema(name.typ, resource.provider, schemas.Schemas)
-
 		if schema == nil {
 			continue
 		}
 
-		err = reader.checkBlock(resource.bodies, schema, report)
-		if err != nil {
-			return err
+		inspection := inspections[schema]
+		if inspection == nil {
+			inspection = newResourceInspection(runner, schema)
+			inspections[schema] = inspection
+		}
+
+		ordinal := 0
+		for instance := range resource.instances(scope, reader) {
+			inspection.layout.check(resource.bodies, reader, instance, inspection.instance(name, resource, ordinal), issues.report)
+			ordinal++
 		}
 	}
 
-	return nil
-}
-
-// Only direct resource bodies can have overlays. An override replaces an
-// argument by name, and all nested blocks of a given type together.
-func (reader expressionReader) checkBlock(bodies []hcl.Body, schema *tfjson.SchemaBlock, report reportIssue) error {
-	request := &hcl.BodySchema{}
-	for name := range schema.Attributes {
-		request.Attributes = append(request.Attributes, hcl.AttributeSchema{Name: name})
-	}
-
-	for name, child := range schema.NestedBlocks {
-		header := hcl.BlockHeaderSchema{Type: name}
-		if child.NestingMode == tfjson.SchemaNestingModeMap {
-			header.LabelNames = []string{"key"}
-		}
-
-		request.Blocks = append(request.Blocks, header)
-	}
-
-	request.Blocks = append(request.Blocks, hcl.BlockHeaderSchema{Type: "dynamic", LabelNames: []string{"type"}})
-
-	attrs := hcl.Attributes{}
-	blocks := map[string]hcl.Blocks{}
-
-	for _, body := range bodies {
-		content, _, diags := body.PartialContent(request)
-		if diags.HasErrors() {
-			// A malformed override can hide earlier values in this block.
-			return nil
-		}
-
-		maps.Copy(attrs, content.Attributes)
-
-		current := map[string]hcl.Blocks{}
-
-		for _, block := range content.Blocks {
-			if block.Type == "dynamic" {
-				// A dynamic block also replaces older blocks of the target type.
-				target := block.Labels[0]
-				if _, ok := current[target]; !ok {
-					current[target] = nil
-				}
-			} else {
-				current[block.Type] = append(current[block.Type], block)
-			}
-		}
-
-		maps.Copy(blocks, current)
-	}
-
-	for name, attr := range attrs {
-		err := reader.checkAttribute(sourceExpr{expr: attr.Expr}, schema.Attributes[name], report)
-		if err != nil {
-			return err
-		}
-	}
-
-	for name, children := range blocks {
-		for _, child := range children {
-			err := reader.checkBlock([]hcl.Body{child.Body}, schema.NestedBlocks[name].Block, report)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
+	return issues.emit(func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) })
 }

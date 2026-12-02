@@ -4,7 +4,7 @@
       "census": {"source": "cysp/censusworkspace", "version": "= 0.0.6"}
     }
   },
-  "locals": {"key": "is_secret",
+  "locals": {"key": "is_secret", "shared_header_record": "${local.shared_record}",
             "wide": {"value": "projected", "extra": true, "metadata": true}},
   "resource": {
     "censusworkspace_custom_api_destination": {

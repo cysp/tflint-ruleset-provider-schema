@@ -28,6 +28,13 @@
               }
             }
           }
+        },
+        "example_legacy": {
+          "block": {
+            "attributes": {
+              "settings": {"optional": true, "type": ["list", ["object", {"options": ["list", ["object", {"field": "string"}]]}]]}
+            }
+          }
         }
       }
     },

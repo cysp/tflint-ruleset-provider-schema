@@ -1,8 +1,8 @@
 # TFLint ruleset for provider schemas
 
 Terraform accepts extra attributes when it converts an object to a narrower type.
-This plugin reports literal keys that the managed resource's provider schema
-would discard, including keys supplied by shared local values. It reads the
+This plugin reports keys that the managed resource's provider schema would
+discard, including keys supplied by locals, variables and generated objects. It reads the
 schemas of the providers installed in your Terraform root. [Terraform object conversion](https://developer.hashicorp.com/terraform/language/expressions/type-constraints#conversion-of-complex-types)
 
 For example, this header in a Census custom API destination passes
@@ -24,13 +24,16 @@ Terraform plans `is_secret = false`. TFLint underlines `is_secert` and suggests
 ## Install
 
 Use Terraform and TFLint on your PATH. CI exercises Terraform 1.16 and 1.17 with
-TFLint 0.66.0. Once a release is available, pin its version in `.tflint.hcl`. For a tag named `v0.1.0`, use:
+TFLint 0.66.0. To try the expanded expression support in this checkout, use the
+[source build](DEVELOPMENT.md#try-a-local-build). To install a published release,
+pin its version in `.tflint.hcl`. This configuration installs v0.1.1, which
+supports direct local references and `merge`.
 
 ```hcl
 plugin "provider-schema" {
   enabled   = true
   source    = "github.com/cysp/tflint-ruleset-provider-schema"
-  version   = "0.1.0"
+  version   = "0.1.1"
   signature = "attestation"
 }
 ```
@@ -55,36 +58,66 @@ the file to both tools when linting.
 TF_CLI_ARGS_providers_schema="-var-file=custom.tfvars" tflint --var-file=custom.tfvars
 ```
 
-To try the plugin before its first release, use the [source build](DEVELOPMENT.md#try-a-local-build).
-
 ## Rule scope
 
 `provider_schema_discarded_object_attribute` is enabled by default. It checks
-`.tf` and `.tf.json` resource arguments, including arguments inside
-provider-declared nested blocks. It follows literal list and set elements and
-map values. A surplus key is reportable even if its value is unknown. In
-native HCL, the last assignment to a key wins. When a computed key makes
-it unclear whether an earlier value survives, the rule skips its contents.
+managed resource arguments in `.tf` and `.tf.json`. It compares the object
+reaching each argument with the installed provider's target type. A known
+surplus key is reportable even when the key's value is unknown or sensitive.
 
-Terraform also accepts legacy block syntax for some list or set attributes.
-For example, AzureRM v4.50.0 declares `azurerm_container_registry.network_rule_set`
-as a list attribute. The rule checks literal `ip_rule` objects inside
-`network_rule_set = [{ … }]`. It skips them inside `network_rule_set { … }`.
-[AzureRM schema](https://github.com/hashicorp/terraform-provider-azurerm/blob/v4.50.0/internal/services/containers/container_registry_resource.go#L162-L202)
+For example, if `local.delivery.internal` contains `{ ommitted = true }`, a Contentful
+field built with `merge(local.subtitle, local.delivery.internal)` loses
+`ommitted`. TFLint reports it at `local.delivery.internal` and suggests
+`omitted`. Correcting the key changes the planned field from `omitted = false`
+to `omitted = true`. [Contentful fixture](testdata/contentful/)
 
-When every key in the object is literal, the rule suggests a close spelling
-if exactly one of the nearest schema names is writable and absent. When
-multiple surplus keys would receive the same suggestion, the rule reports
-each of them without a hint.
+The rule follows object members and collection indexes. It also uses the values
+TFLint can establish for input variables, function calls, comprehensions and
+conditional expressions. Supply the inputs used by the configuration you want
+to lint. When a selector is unknown, the rule can report a surplus key shared by
+every possible selection. It skips keys that occur in only some alternatives.
+A later assignment or `merge` argument can replace an entire nested value.
+The same precedence applies when a list or tuple supplies the final arguments
+to `merge` through `...`.
 
-The rule follows direct module-local references (`local.name`) and the arguments
-of `merge`. Later arguments replace earlier values with the same key. A discarded
-key supplied by a local is reported at the reference in the resource. In native
-HCL, inline keys are reported where they are written. For expressions
-embedded in a Terraform JSON string, the diagnostic covers the string. An
-unknown argument can prevent checking a nested value that it could replace.
-For a map entry with a computed key, the rule skips the value if a later merge
-argument has any keys or its keys are unknown.
+For a comprehension, the rule checks the body of each element it can establish
+survives the filter. It follows nested `merge` calls in that body. If only
+TFLint can evaluate the filter, the result can establish that an element exists
+while leaving its original iterator value unknown.
+
+Terraform defers `uuid`, `timestamp` and `bcrypt` until apply. A value TFLint
+samples from one of these functions cannot establish a discarded key, a merge
+winner or an instance. The rule also treats results of `templatefile` and
+`templatestring` as unknown because the rendered template can call these
+functions. Independently authored keys can still be checked.
+
+For repeated resources and dynamic blocks, a finding needs at least one
+instance that would lose the key. Zero instances produce no finding. An unknown
+repetition count can prevent the rule from establishing that an instance exists.
+Terraform exposes the instance indexes of a directly sensitive resource count.
+The rule can use those indexes when checking the corresponding arguments.
+The rule also checks nested arguments inside provider-declared blocks and
+Terraform's legacy block syntax for eligible list or set attributes.
+
+The rule uses TFLint's expanded argument values for expressions such as
+`jsondecode(each.value)`. TFLint 0.66 expands resources before merging override
+files. For a resource with an override, the rule checks the effective declaration
+and its iterators directly. This can leave a function of an iterator unresolved.
+
+In native HCL, the diagnostic points to the inline key, the reference supplying
+it, or the consuming expression when evaluation alone reveals the key. For an
+expression embedded in a Terraform JSON string, the diagnostic covers that
+string. Repeated instances produce one finding per discarded key at the same
+source location. If a sensitive or ephemeral input selects an object, a
+finding needs a name and location shared by every possible selection. A
+protected value stored under a public key, including in an object generated
+by a comprehension, leaves the key eligible for a finding.
+If a protected input can make a `try` argument fail, a finding must hold for
+each result that `try` could return.
+
+When all keys are known, the rule suggests a close spelling if exactly one of
+the nearest schema names is writable and absent. If multiple surplus keys would
+receive the same suggestion, the rule reports each without a hint.
 
 When a consumer deliberately accepts only part of a shared object, put a
 standard TFLint annotation immediately above the reference in native HCL.
@@ -100,10 +133,10 @@ The annotation suppresses all findings from this rule on the reference's line.
 Other uses of the same local are checked independently. Terraform JSON supports
 file-level exceptions only. [TFLint annotations](https://github.com/terraform-linters/tflint/blob/v0.66.0/docs/user-guide/annotations.md)
 
-Input variables, selected members such as `local.headers.example`, computed keys,
-comprehensions, expanded function arguments (`...`), other function results and
-generated blocks remain outside the rule's scope. Ordinary argument validation
-and primitive conversions remain Terraform's responsibility.
+The rule checks conversion at managed resource arguments. A typed variable or an
+earlier expression can already have removed a key before the argument receives
+the object. Terraform handles ordinary argument validation and primitive
+conversions.
 
 Each root inspection shares one result from `terraform providers schema -json`
 across its managed resources. The plugin resolves each resource's provider local

@@ -9,13 +9,49 @@ import (
 	tfjson "github.com/hashicorp/terraform-json"
 )
 
-type reportIssue func(string, hcl.Range) error
+type reportIssue func(key, suggestion string, at hcl.Range)
 
-func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.SchemaAttribute, report reportIssue) error {
+type discardedKey struct {
+	name string
+	at   hcl.Range
+}
+
+// A configuration can produce many objects at one use. Keep a spelling hint
+// only when it applies to every observation of the same discarded key there.
+type discardedAttributes map[discardedKey]string
+
+func (issues discardedAttributes) report(key, suggestion string, at hcl.Range) {
+	finding := discardedKey{key, at}
+	if previous, found := issues[finding]; found && previous != suggestion {
+		suggestion = ""
+	}
+
+	issues[finding] = suggestion
+}
+
+func (issues discardedAttributes) emit(report func(string, hcl.Range) error) error {
+	for key, suggestion := range issues {
+		message := fmt.Sprintf("The provider's object type has no attribute %q.", key.name)
+		if suggestion != "" {
+			message += fmt.Sprintf(" Did you mean %q?", suggestion)
+		}
+
+		err := report(message, key.at)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.SchemaAttribute, report reportIssue) {
 	if nested := attr.AttributeNestedType; nested != nil {
-		return reader.visitValues(expr, nested.NestingMode, func(value sourceExpr) error {
-			return reader.checkObject(value, nested.Attributes, report)
+		reader.visitValues(expr, nested.NestingMode, func(value sourceExpr) {
+			reader.checkObject(value, nested.Attributes, report)
 		})
+
+		return
 	}
 
 	want := attr.AttributeType
@@ -26,7 +62,7 @@ func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.Sche
 			fields[name] = &tfjson.SchemaAttribute{AttributeType: ty}
 		}
 
-		return reader.checkObject(expr, fields, report)
+		reader.checkObject(expr, fields, report)
 	case want.IsCollectionType():
 		mode := tfjson.SchemaNestingModeList
 		if want.IsMapType() {
@@ -35,8 +71,8 @@ func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.Sche
 
 		element := &tfjson.SchemaAttribute{AttributeType: want.ElementType()}
 
-		return reader.visitValues(expr, mode, func(value sourceExpr) error {
-			return reader.checkAttribute(value, element, report)
+		reader.visitValues(expr, mode, func(value sourceExpr) {
+			reader.checkAttribute(value, element, report)
 		})
 	case want.IsTupleType():
 		items := reader.read(expr)
@@ -44,30 +80,22 @@ func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.Sche
 			for i, item := range items.indexedElements {
 				elem := &tfjson.SchemaAttribute{AttributeType: want.TupleElementType(i)}
 
-				err := reader.checkAttribute(item, elem, report)
-				if err != nil {
-					return err
-				}
+				reader.checkAttribute(item, elem, report)
 			}
 		}
 	}
-
-	return nil
 }
 
-func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNestingMode, visit func(sourceExpr) error) error {
+func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNestingMode, visit func(sourceExpr)) {
 	switch mode {
 	case tfjson.SchemaNestingModeGroup: // Only blocks support group nesting.
-		return nil
+		return
 	case tfjson.SchemaNestingModeSingle:
-		return visit(expr)
+		visit(expr)
 	case tfjson.SchemaNestingModeList, tfjson.SchemaNestingModeSet:
 		items := reader.read(expr)
 		for _, item := range items.indexedElements {
-			err := visit(item)
-			if err != nil {
-				return err
-			}
+			visit(item)
 		}
 	case tfjson.SchemaNestingModeMap:
 		items := reader.read(expr)
@@ -76,17 +104,12 @@ func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNe
 				continue
 			}
 
-			err := visit(item.value)
-			if err != nil {
-				return err
-			}
+			visit(item.value)
 		}
 	}
-
-	return nil
 }
 
-func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*tfjson.SchemaAttribute, report reportIssue) error {
+func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*tfjson.SchemaAttribute, report reportIssue) {
 	obj := reader.read(expr)
 
 	var suggestions map[string]string
@@ -101,27 +124,14 @@ func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*t
 
 		if field, ok := fields[item.name]; ok {
 			if item.value.expr != nil {
-				err := reader.checkAttribute(item.value, field, report)
-				if err != nil {
-					return err
-				}
+				reader.checkAttribute(item.value, field, report)
 			}
 
 			continue
 		}
 
-		message := fmt.Sprintf("The provider's object type has no attribute %q.", item.name)
-		if replacement := suggestions[item.name]; replacement != "" {
-			message += fmt.Sprintf(" Did you mean %q?", replacement)
-		}
-
-		err := report(message, item.keyRange)
-		if err != nil {
-			return err
-		}
+		report(item.name, suggestions[item.name], item.keyRange)
 	}
-
-	return nil
 }
 
 func objectSuggestions(fields map[string]*tfjson.SchemaAttribute, present map[string]bool) map[string]string {

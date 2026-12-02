@@ -17,14 +17,14 @@ type objectItem struct {
 	value    sourceExpr // empty if a later key could replace the value
 }
 
-func literalObject(expr hcl.Expression, pairs []hcl.KeyValuePair) shape {
+func (reader expressionReader) literalObject(expr hcl.Expression, pairs []hcl.KeyValuePair) shape {
 	native := !hcljson.IsJSONExpression(expr)
 	present := make(map[string]bool, len(pairs))
 	items := make([]objectItem, 0, len(pairs))
 	laterComputed := false
 
 	for i, pair := range slices.Backward(pairs) {
-		name, literal := literalKey(pair.Key)
+		name, literal := reader.objectKey(pair.Key)
 		if native && literal && present[name] {
 			continue
 		}
@@ -47,6 +47,26 @@ func literalObject(expr hcl.Expression, pairs []hcl.KeyValuePair) shape {
 	slices.Reverse(items)
 
 	return shape{items: items, present: present, complete: !laterComputed}
+}
+
+func (reader expressionReader) objectKey(expr hcl.Expression) (string, bool) {
+	if name, ok := literalKey(expr); ok {
+		return name, true
+	}
+
+	// User-supplied key names can be marked sensitive or ephemeral even when
+	// the associated value is public.
+	val, ok := reader.value(expr)
+	if !ok || val == cty.NilVal || val.IsMarked() || !val.IsKnown() || val.IsNull() || reader.protectedLookup(expr) {
+		return "", false
+	}
+
+	name, err := convert.Convert(val, cty.String)
+	if err != nil {
+		return "", false
+	}
+
+	return name.AsString(), true
 }
 
 func literalKey(expr hcl.Expression) (string, bool) {
