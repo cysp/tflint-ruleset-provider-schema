@@ -11,11 +11,10 @@ import (
 
 type reportIssue func(string, hcl.Range) error
 
-func checkAttribute(expr hcl.Expression, attr *tfjson.SchemaAttribute, report reportIssue) error {
-	expr = unwrapValue(expr)
+func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.SchemaAttribute, report reportIssue) error {
 	if nested := attr.AttributeNestedType; nested != nil {
-		return visitValues(expr, nested.NestingMode, func(value hcl.Expression) error {
-			return checkObject(unwrapValue(value), nested.Attributes, report)
+		return reader.visitValues(expr, nested.NestingMode, func(value sourceExpr) error {
+			return reader.checkObject(value, nested.Attributes, report)
 		})
 	}
 
@@ -27,7 +26,7 @@ func checkAttribute(expr hcl.Expression, attr *tfjson.SchemaAttribute, report re
 			fields[name] = &tfjson.SchemaAttribute{AttributeType: ty}
 		}
 
-		return checkObject(expr, fields, report)
+		return reader.checkObject(expr, fields, report)
 	case want.IsCollectionType():
 		mode := tfjson.SchemaNestingModeList
 		if want.IsMapType() {
@@ -36,16 +35,16 @@ func checkAttribute(expr hcl.Expression, attr *tfjson.SchemaAttribute, report re
 
 		element := &tfjson.SchemaAttribute{AttributeType: want.ElementType()}
 
-		return visitValues(expr, mode, func(value hcl.Expression) error {
-			return checkAttribute(value, element, report)
+		return reader.visitValues(expr, mode, func(value sourceExpr) error {
+			return reader.checkAttribute(value, element, report)
 		})
 	case want.IsTupleType():
-		items, _ := hcl.ExprList(expr)
+		items := reader.read(expr).elements
 		if len(items) == want.Length() {
 			for i, item := range items {
 				elem := &tfjson.SchemaAttribute{AttributeType: want.TupleElementType(i)}
 
-				err := checkAttribute(item, elem, report)
+				err := reader.checkAttribute(item, elem, report)
 				if err != nil {
 					return err
 				}
@@ -56,14 +55,14 @@ func checkAttribute(expr hcl.Expression, attr *tfjson.SchemaAttribute, report re
 	return nil
 }
 
-func visitValues(expr hcl.Expression, mode tfjson.SchemaNestingMode, visit func(hcl.Expression) error) error {
+func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNestingMode, visit func(sourceExpr) error) error {
 	switch mode {
 	case tfjson.SchemaNestingModeGroup: // Only blocks support group nesting.
 		return nil
 	case tfjson.SchemaNestingModeSingle:
 		return visit(expr)
 	case tfjson.SchemaNestingModeList, tfjson.SchemaNestingModeSet:
-		items, _ := hcl.ExprList(expr)
+		items := reader.read(expr).elements
 		for _, item := range items {
 			err := visit(item)
 			if err != nil {
@@ -71,9 +70,9 @@ func visitValues(expr hcl.Expression, mode tfjson.SchemaNestingMode, visit func(
 			}
 		}
 	case tfjson.SchemaNestingModeMap:
-		items, _, _ := objectItems(expr)
+		items := reader.read(expr).items
 		for _, item := range items {
-			if item.value == nil {
+			if item.value.expr == nil {
 				continue
 			}
 
@@ -87,22 +86,22 @@ func visitValues(expr hcl.Expression, mode tfjson.SchemaNestingMode, visit func(
 	return nil
 }
 
-func checkObject(expr hcl.Expression, fields map[string]*tfjson.SchemaAttribute, report reportIssue) error {
-	items, present, allLiteral := objectItems(expr)
+func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*tfjson.SchemaAttribute, report reportIssue) error {
+	obj := reader.read(expr)
 
 	var suggestions map[string]string
-	if allLiteral {
-		suggestions = objectSuggestions(fields, present)
+	if obj.complete {
+		suggestions = objectSuggestions(fields, obj.present)
 	}
 
-	for _, item := range items {
+	for _, item := range obj.items {
 		if !item.literal {
 			continue
 		}
 
 		if field, ok := fields[item.name]; ok {
-			if item.value != nil {
-				err := checkAttribute(item.value, field, report)
+			if item.value.expr != nil {
+				err := reader.checkAttribute(item.value, field, report)
 				if err != nil {
 					return err
 				}

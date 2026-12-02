@@ -29,6 +29,7 @@ type (
 	}
 	module struct {
 		dir       string
+		locals    hcl.Attributes
 		resources map[resourceName]resourceConfig
 		providers map[string]providerSource
 	}
@@ -40,7 +41,7 @@ func readModule(runner tflint.Runner) (module, error) {
 		return module{}, fmt.Errorf("reading module files: %w", err)
 	}
 
-	mod := module{resources: make(map[resourceName]resourceConfig), providers: make(map[string]providerSource)}
+	mod := module{locals: hcl.Attributes{}, resources: make(map[resourceName]resourceConfig), providers: make(map[string]providerSource)}
 	// Terraform applies override files last, in lexical order within each group.
 	paths := slices.Sorted(maps.Keys(files))
 	if len(paths) == 0 {
@@ -62,16 +63,24 @@ func readModule(runner tflint.Runner) (module, error) {
 
 	for _, path := range append(primary, overrides...) {
 		content, _, diags := files[path].Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
-			{Type: "resource", LabelNames: []string{"type", "name"}}, {Type: "terraform"},
+			{Type: "resource", LabelNames: []string{"type", "name"}}, {Type: "terraform"}, {Type: "locals"},
 		}})
 		if diags.HasErrors() {
 			return mod, fmt.Errorf("reading %s: %w", path, diags)
 		}
 
 		for _, block := range content.Blocks {
-			if block.Type == "resource" {
+			switch block.Type {
+			case "resource":
 				err = mod.addResource(block)
-			} else {
+			case "locals":
+				attrs, diags := block.Body.JustAttributes()
+				if diags.HasErrors() {
+					return mod, fmt.Errorf("reading locals in %s: %w", path, diags)
+				}
+
+				maps.Copy(mod.locals, attrs)
+			case "terraform":
 				err = mod.addRequiredProviders(runner, block.Body)
 			}
 

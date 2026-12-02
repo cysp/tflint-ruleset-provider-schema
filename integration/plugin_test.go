@@ -50,7 +50,9 @@ func testModule(t *testing.T) {
 	}
 
 	checkLint(t, root, map[string]string{
+		"module/json.tf.json:6,11-26": `"surplus".`,
 		"module/json.tf.json:7,32-39": `"feild".`,
+		"module/main.tf:20,8-18":      `"surplus".`,
 		"module/main.tf:21,25-30":     `"feild".`,
 		"module/main.tf:26,38-49":     `"other-key".`,
 		"module/main.tf:33,39-47":     `"alternat". Did you mean "alternate"?`,
@@ -58,6 +60,7 @@ func testModule(t *testing.T) {
 		"module/main.tf:33,72-79":     `"enabeld".`,
 		"module/main.tf:37,18-23":     `"feild". Did you mean "field"?`,
 		"module/main.tf:79,16-22":     `"enabld". Did you mean "enabled"?`,
+		"module/main.tf:104,13-32":    `"extra".`,
 	})
 	checkLint(t, child, map[string]string{"child/main.tf:2,16-21": `"filed". Did you mean "field"?`})
 
@@ -97,7 +100,7 @@ func testCensus(t *testing.T) {
 			if corrected {
 				fix := strings.NewReplacer("is_secert", "is_secret", "-2 = true", "is_secret = true")
 
-				for _, name := range []string{"override.tf", "main.tf.json"} {
+				for _, name := range []string{"override.tf", "main.tf.json", "main.tf"} {
 					path := filepath.Join(root, name)
 					write(t, path, []byte(fix.Replace(string(read(t, path)))))
 				}
@@ -116,6 +119,7 @@ func testCensus(t *testing.T) {
 			header := map[string]any{"value": "placeholder", "is_secret": corrected}
 			want := map[string]any{
 				"native":     header,
+				"shared":     map[string]any{"value": "merged", "is_secret": corrected},
 				"numeric":    map[string]any{"value": "numeric", "is_secret": corrected},
 				"json":       header,
 				"dynamic":    map[string]any{"value": "dynamic", "is_secret": true},
@@ -130,15 +134,15 @@ func testCensus(t *testing.T) {
 				t.Fatalf("planned headers = %#v, want %#v", got, want)
 			}
 
-			if corrected {
-				checkLint(t, root, nil)
-			} else {
-				checkLint(t, root, map[string]string{
-					"census/override.tf:10,11-20":  `"is_secert". Did you mean "is_secret"?`,
-					"census/override.tf:12,35-37":  `"-2".`,
-					"census/main.tf.json:20,15-26": `"is_secert". Did you mean "is_secret"?`,
-				})
+			findings := map[string]string{"census/main.tf.json:23,29-44": `"extra".`}
+			if !corrected {
+				findings["census/override.tf:10,11-20"] = `"is_secert". Did you mean "is_secret"?`
+				findings["census/override.tf:12,24-36"] = `"is_secert". Did you mean "is_secret"?`
+				findings["census/override.tf:15,42-44"] = `"-2".`
+				findings["census/main.tf.json:20,15-26"] = `"is_secert". Did you mean "is_secret"?`
 			}
+
+			checkLint(t, root, findings)
 		})
 	}
 }

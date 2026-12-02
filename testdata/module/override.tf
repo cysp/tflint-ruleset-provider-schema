@@ -21,3 +21,7 @@ resource "example_item" "dynamic_override" {
     content {}
   }
 }
+
+locals {
+  shared_entries = [merge({ field = var.key }, { extra = true })]
+}
