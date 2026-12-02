@@ -14,11 +14,10 @@ type objectItem struct {
 	name     string
 	literal  bool
 	keyRange hcl.Range
-	value    hcl.Expression // nil if a later key could replace the value
+	value    sourceExpr // empty if a later key could replace the value
 }
 
-func objectItems(expr hcl.Expression) ([]objectItem, map[string]bool, bool) {
-	pairs, _ := hcl.ExprMap(expr)
+func literalObject(expr hcl.Expression, pairs []hcl.KeyValuePair) shape {
 	native := !hcljson.IsJSONExpression(expr)
 	present := make(map[string]bool, len(pairs))
 	items := make([]objectItem, 0, len(pairs))
@@ -42,12 +41,12 @@ func objectItems(expr hcl.Expression) ([]objectItem, map[string]bool, bool) {
 			laterComputed = true
 		}
 
-		items = append(items, objectItem{name, literal, pair.Key.Range(), value})
+		items = append(items, objectItem{name, literal, pair.Key.Range(), sourceExpr{expr: value}})
 	}
 
 	slices.Reverse(items)
 
-	return items, present, !laterComputed
+	return shape{items: items, present: present, complete: !laterComputed}
 }
 
 func literalKey(expr hcl.Expression) (string, bool) {

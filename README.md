@@ -1,9 +1,9 @@
 # TFLint ruleset for provider schemas
 
 Terraform accepts extra attributes when it converts an object to a narrower type.
-This plugin reports an error on a literal key that the managed resource's provider
-schema would discard. It reads the schemas of the providers installed in your
-Terraform root. [Terraform object conversion](https://developer.hashicorp.com/terraform/language/expressions/type-constraints#conversion-of-complex-types)
+This plugin reports literal keys that the managed resource's provider schema
+would discard, including keys supplied by shared local values. It reads the
+schemas of the providers installed in your Terraform root. [Terraform object conversion](https://developer.hashicorp.com/terraform/language/expressions/type-constraints#conversion-of-complex-types)
 
 For example, this header in a Census custom API destination passes
 `terraform validate` with `cysp/censusworkspace` v0.0.6:
@@ -77,10 +77,30 @@ if exactly one of the nearest schema names is writable and absent. When
 multiple surplus keys would receive the same suggestion, the rule reports
 each of them without a hint.
 
-A shared object such as `credentials = local.credentials` can deliberately
-supply more fields than one resource uses. The rule leaves references,
-computed keys, comprehensions, function results and generated blocks alone.
-Ordinary argument validation and primitive conversions remain Terraform's responsibility.
+The rule follows direct module-local references (`local.name`) and the arguments
+of `merge`. Later arguments replace earlier values with the same key. A discarded
+key supplied by a local is reported at the reference in the resource. Inline keys
+are reported where they are written. An unknown argument can prevent checking
+a nested value that it could replace.
+
+When a consumer deliberately accepts only part of a shared object, put a
+standard TFLint annotation immediately above the reference in native HCL.
+
+```hcl
+custom_headers = {
+  # tflint-ignore: provider_schema_discarded_object_attribute # This header uses only the provider-supported fields.
+  example = merge(local.shared_header, { value = "example" })
+}
+```
+
+The annotation suppresses all findings from this rule on the reference's line.
+Other uses of the same local are checked independently. Terraform JSON supports
+file-level exceptions only. [TFLint annotations](https://github.com/terraform-linters/tflint/blob/v0.66.0/docs/user-guide/annotations.md)
+
+Input variables, selected members such as `local.headers.example`, computed keys,
+comprehensions, expanded function arguments (`...`), other function results and
+generated blocks remain outside the rule's scope. Ordinary argument validation
+and primitive conversions remain Terraform's responsibility.
 
 Each root inspection shares one result from `terraform providers schema -json`
 across its managed resources. The plugin resolves each resource's provider local

@@ -56,6 +56,8 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 
 	report := func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) }
 
+	reader := expressionReader{locals: mod.locals, resolved: map[string]shape{}}
+
 	for name, resource := range mod.resources {
 		schema := mod.resourceSchema(name.typ, resource.provider, schemas.Schemas)
 
@@ -63,7 +65,7 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 			continue
 		}
 
-		err = checkBlock(resource.bodies, schema, report)
+		err = reader.checkBlock(resource.bodies, schema, report)
 		if err != nil {
 			return err
 		}
@@ -74,7 +76,7 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 
 // Only direct resource bodies can have overlays. An override replaces an
 // argument by name, and all nested blocks of a given type together.
-func checkBlock(bodies []hcl.Body, schema *tfjson.SchemaBlock, report reportIssue) error {
+func (reader expressionReader) checkBlock(bodies []hcl.Body, schema *tfjson.SchemaBlock, report reportIssue) error {
 	request := &hcl.BodySchema{}
 	for name := range schema.Attributes {
 		request.Attributes = append(request.Attributes, hcl.AttributeSchema{Name: name})
@@ -121,7 +123,7 @@ func checkBlock(bodies []hcl.Body, schema *tfjson.SchemaBlock, report reportIssu
 	}
 
 	for name, attr := range attrs {
-		err := checkAttribute(attr.Expr, schema.Attributes[name], report)
+		err := reader.checkAttribute(sourceExpr{expr: attr.Expr}, schema.Attributes[name], report)
 		if err != nil {
 			return err
 		}
@@ -129,7 +131,7 @@ func checkBlock(bodies []hcl.Body, schema *tfjson.SchemaBlock, report reportIssu
 
 	for name, children := range blocks {
 		for _, child := range children {
-			err := checkBlock([]hcl.Body{child.Body}, schema.NestedBlocks[name].Block, report)
+			err := reader.checkBlock([]hcl.Body{child.Body}, schema.NestedBlocks[name].Block, report)
 			if err != nil {
 				return err
 			}

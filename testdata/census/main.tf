@@ -13,3 +13,7 @@ resource "censusworkspace_custom_api_destination" "example" {
     custom_headers = { "x-example" = { value = "overridden", is_secert = true } }
   }
 }
+
+locals {
+  header = { value = "shared", is_secert = true }
+}

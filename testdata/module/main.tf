@@ -94,3 +94,12 @@ resource "example_item" "dynamic_override" {
     inner { options = { x = [{ feild = true }] } }
   }
 }
+
+locals {
+  shared_entries = [{ obsolete = true }]
+  entries_alias  = local.shared_entries
+}
+
+resource "example_item" "shared_collection" {
+  entries = local.entries_alias
+}

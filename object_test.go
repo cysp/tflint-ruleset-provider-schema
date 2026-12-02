@@ -61,6 +61,30 @@ func TestObjectKeys(t *testing.T) {
 			want:   []string{"surplus"},
 		},
 		{
+			name:   "merge replaces whole nested objects",
+			typ:    cty.Map(child),
+			source: `core::merge({ a = { lost = true } }, merge({ b = { kept = var.unknown } }, { a = { field = true } }), null)`,
+			want:   []string{"kept"},
+		},
+		{
+			name:   "unknown merge operand can replace earlier map values",
+			typ:    cty.Map(child),
+			source: `merge({ a = { uncertain = true } }, var.map, { b = { definite = true } })`,
+			want:   []string{"definite"},
+		},
+		{
+			name:   "known surplus key survives unknown merge operand",
+			typ:    child,
+			source: `merge({ extra = var.value }, { (var.key) = true })`,
+			want:   []string{"extra"},
+		},
+		{
+			name:   "JSON string containing a traversal is literal",
+			json:   true,
+			typ:    child,
+			source: `"merge({ extra = true })"`,
+		},
+		{
 			name:   "JSON rejects collisions",
 			json:   true,
 			typ:    cty.Map(child),
@@ -89,7 +113,7 @@ func TestObjectKeys(t *testing.T) {
 
 			var spans []string
 
-			err := checkAttribute(expr, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_ string, at hcl.Range) error {
+			err := (expressionReader{}).checkAttribute(sourceExpr{expr: expr}, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_ string, at hcl.Range) error {
 				spans = append(spans, string(at.SliceBytes(src)))
 
 				return nil
