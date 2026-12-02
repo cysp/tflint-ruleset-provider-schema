@@ -83,6 +83,8 @@ key supplied by a local is reported at the reference in the resource. In native
 HCL, inline keys are reported where they are written. For expressions
 embedded in a Terraform JSON string, the diagnostic covers the string. An
 unknown argument can prevent checking a nested value that it could replace.
+For a map entry with a computed key, the rule skips the value if a later merge
+argument has any keys or its keys are unknown.
 
 When a consumer deliberately accepts only part of a shared object, put a
 standard TFLint annotation immediately above the reference in native HCL.

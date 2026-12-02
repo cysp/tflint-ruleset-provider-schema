@@ -53,6 +53,9 @@ func testModule(t *testing.T) {
 	checkLint(t, root, []finding{
 		{"module/json.tf.json:6,11-26", `"surplus".`},
 		{"module/json.tf.json:7,32-39", `"feild".`},
+		{"module/json.tf.json:8,11-60", `"extra".`},
+		{"module/json.tf.json:9,11-39", `"composed".`},
+		{"module/json.tf.json:10,11-40", `"decomposed".`},
 		{"module/main.tf:20,8-18", `"surplus".`},
 		{"module/main.tf:21,25-30", `"feild".`},
 		{"module/main.tf:26,38-49", `"other-key".`},
@@ -62,6 +65,8 @@ func testModule(t *testing.T) {
 		{"module/main.tf:37,18-23", `"feild". Did you mean "field"?`},
 		{"module/main.tf:79,16-22", `"enabld". Did you mean "enabled"?`},
 		{"module/main.tf:104,13-32", `"extra".`},
+		{"module/main.tf:108,20-30", `"surplus".`},
+		{"module/main.tf:108,34-39", `"extra".`},
 	})
 	checkLint(t, child, []finding{{"child/main.tf:2,16-21", `"filed". Did you mean "field"?`}})
 

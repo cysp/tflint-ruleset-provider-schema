@@ -113,7 +113,9 @@ func TestObjectKeys(t *testing.T) {
 
 			var spans []string
 
-			err := (expressionReader{}).checkAttribute(sourceExpr{expr: expr}, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_ string, at hcl.Range) error {
+			reader := expressionReader{files: map[string]*hcl.File{expr.Range().Filename: {Bytes: src}}}
+
+			err := reader.checkAttribute(sourceExpr{expr: expr}, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_ string, at hcl.Range) error {
 				spans = append(spans, string(at.SliceBytes(src)))
 
 				return nil

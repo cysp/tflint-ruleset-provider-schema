@@ -39,9 +39,9 @@ func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.Sche
 			return reader.checkAttribute(value, element, report)
 		})
 	case want.IsTupleType():
-		items := reader.read(expr).elements
-		if len(items) == want.Length() {
-			for i, item := range items {
+		items := reader.read(expr)
+		if len(items.elements) == want.Length() {
+			for i, item := range items.indexedElements {
 				elem := &tfjson.SchemaAttribute{AttributeType: want.TupleElementType(i)}
 
 				err := reader.checkAttribute(item, elem, report)
@@ -62,16 +62,16 @@ func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNe
 	case tfjson.SchemaNestingModeSingle:
 		return visit(expr)
 	case tfjson.SchemaNestingModeList, tfjson.SchemaNestingModeSet:
-		items := reader.read(expr).elements
-		for _, item := range items {
+		items := reader.read(expr)
+		for _, item := range items.indexedElements {
 			err := visit(item)
 			if err != nil {
 				return err
 			}
 		}
 	case tfjson.SchemaNestingModeMap:
-		items := reader.read(expr).items
-		for _, item := range items {
+		items := reader.read(expr)
+		for item := range items.members {
 			if item.value.expr == nil {
 				continue
 			}
@@ -94,7 +94,7 @@ func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*t
 		suggestions = objectSuggestions(fields, obj.present)
 	}
 
-	for _, item := range obj.items {
+	for item := range obj.members {
 		if !item.literal {
 			continue
 		}

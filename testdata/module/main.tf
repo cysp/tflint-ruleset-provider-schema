@@ -103,3 +103,13 @@ locals {
 resource "example_item" "shared_collection" {
   entries = local.entries_alias
 }
+
+resource "example_item" "mixed_origins" {
+  entries = [merge(local.wide, { extra = true })]
+}
+
+# Terraform distinguishes U+00E9 from U+0065 U+0301 in local identifiers.
+locals {
+  é = { composed = true }
+  é = { decomposed = true }
+}
