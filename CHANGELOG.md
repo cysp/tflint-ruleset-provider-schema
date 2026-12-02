@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.1...v0.1.2) (2026-12-02)
+
+
+### Features
+
+* detect discarded keys in evaluated resource arguments ([3058f22](https://github.com/cysp/tflint-ruleset-provider-schema/commit/3058f22b3bd6faea7a647fe4e2336d56c8d424d9))
+
+
+### Tests
+
+* record host provider checksums in temporary fixtures ([3b70b90](https://github.com/cysp/tflint-ruleset-provider-schema/commit/3b70b902413e34a9d185c8da0a0abb9668bb54ea))
+
 ## [0.1.1](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.0...v0.1.1) (2026-12-02)
 
 
