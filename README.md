@@ -79,9 +79,10 @@ each of them without a hint.
 
 The rule follows direct module-local references (`local.name`) and the arguments
 of `merge`. Later arguments replace earlier values with the same key. A discarded
-key supplied by a local is reported at the reference in the resource. Inline keys
-are reported where they are written. An unknown argument can prevent checking
-a nested value that it could replace.
+key supplied by a local is reported at the reference in the resource. In native
+HCL, inline keys are reported where they are written. For expressions
+embedded in a Terraform JSON string, the diagnostic covers the string. An
+unknown argument can prevent checking a nested value that it could replace.
 
 When a consumer deliberately accepts only part of a shared object, put a
 standard TFLint annotation immediately above the reference in native HCL.

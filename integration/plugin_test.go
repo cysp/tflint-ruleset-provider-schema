@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,20 +50,20 @@ func testModule(t *testing.T) {
 		write(t, filepath.Join(child, name), read(t, filepath.Join(root, name)))
 	}
 
-	checkLint(t, root, map[string]string{
-		"module/json.tf.json:6,11-26": `"surplus".`,
-		"module/json.tf.json:7,32-39": `"feild".`,
-		"module/main.tf:20,8-18":      `"surplus".`,
-		"module/main.tf:21,25-30":     `"feild".`,
-		"module/main.tf:26,38-49":     `"other-key".`,
-		"module/main.tf:33,39-47":     `"alternat". Did you mean "alternate"?`,
-		"module/main.tf:33,56-62":     `"enabld".`,
-		"module/main.tf:33,72-79":     `"enabeld".`,
-		"module/main.tf:37,18-23":     `"feild". Did you mean "field"?`,
-		"module/main.tf:79,16-22":     `"enabld". Did you mean "enabled"?`,
-		"module/main.tf:104,13-32":    `"extra".`,
+	checkLint(t, root, []finding{
+		{"module/json.tf.json:6,11-26", `"surplus".`},
+		{"module/json.tf.json:7,32-39", `"feild".`},
+		{"module/main.tf:20,8-18", `"surplus".`},
+		{"module/main.tf:21,25-30", `"feild".`},
+		{"module/main.tf:26,38-49", `"other-key".`},
+		{"module/main.tf:33,39-47", `"alternat". Did you mean "alternate"?`},
+		{"module/main.tf:33,56-62", `"enabld".`},
+		{"module/main.tf:33,72-79", `"enabeld".`},
+		{"module/main.tf:37,18-23", `"feild". Did you mean "field"?`},
+		{"module/main.tf:79,16-22", `"enabld". Did you mean "enabled"?`},
+		{"module/main.tf:104,13-32", `"extra".`},
 	})
-	checkLint(t, child, map[string]string{"child/main.tf:2,16-21": `"filed". Did you mean "field"?`})
+	checkLint(t, child, []finding{{"child/main.tf:2,16-21", `"filed". Did you mean "field"?`}})
 
 	for _, dir := range []string{root, child} {
 		if calls := string(read(t, filepath.Join(dir, "calls"))); calls != "blue: providers schema -json -no-color\n" {
@@ -134,15 +135,32 @@ func testCensus(t *testing.T) {
 				t.Fatalf("planned headers = %#v, want %#v", got, want)
 			}
 
-			findings := map[string]string{"census/main.tf.json:23,29-44": `"extra".`}
+			findings := []finding{
+				{"census/main.tf.json:23,29-44", `"extra".`},
+				{"census/main.tf.json:23,29-44", `"metadata".`},
+			}
 			if !corrected {
-				findings["census/override.tf:10,11-20"] = `"is_secert". Did you mean "is_secret"?`
-				findings["census/override.tf:12,24-36"] = `"is_secert". Did you mean "is_secret"?`
-				findings["census/override.tf:15,42-44"] = `"-2".`
-				findings["census/main.tf.json:20,15-26"] = `"is_secert". Did you mean "is_secret"?`
+				findings = append(findings,
+					finding{"census/override.tf:10,11-20", `"is_secert". Did you mean "is_secret"?`},
+					finding{"census/override.tf:12,24-36", `"is_secert". Did you mean "is_secret"?`},
+					finding{"census/override.tf:15,42-44", `"-2".`},
+					finding{"census/main.tf.json:20,15-26", `"is_secert". Did you mean "is_secret"?`},
+				)
 			}
 
 			checkLint(t, root, findings)
+
+			if corrected {
+				t.Run("without projection exception", func(t *testing.T) {
+					path := filepath.Join(root, "override.tf")
+					write(t, path, bytes.Replace(read(t, path), []byte("# tflint-ignore:"), []byte("#"), 1))
+
+					checkLint(t, root, append(findings,
+						finding{"census/override.tf:14,27-37", `"extra".`},
+						finding{"census/override.tf:14,27-37", `"metadata".`},
+					))
+				})
+			}
 		})
 	}
 }
@@ -175,7 +193,9 @@ func lint(t *testing.T, root string, code int) lintReport {
 	return report
 }
 
-func checkLint(t *testing.T, root string, want map[string]string) {
+type finding struct{ span, suffix string }
+
+func checkLint(t *testing.T, root string, want []finding) {
 	t.Helper()
 
 	code := 0
@@ -188,6 +208,8 @@ func checkLint(t *testing.T, root string, want map[string]string) {
 		t.Fatalf("TFLint errors: %+v", report.Errors)
 	}
 
+	remaining := slices.Clone(want)
+
 	for _, issue := range report.Issues {
 		if issue.Rule.Name != "provider_schema_discarded_object_attribute" || issue.Rule.Severity != "error" {
 			t.Errorf("unexpected rule: %+v", issue.Rule)
@@ -195,22 +217,20 @@ func checkLint(t *testing.T, root string, want map[string]string) {
 
 		span := filepath.ToSlash(issue.Range.String())
 
-		suffix, ok := want[span]
-		if !ok {
+		index := slices.IndexFunc(remaining, func(expected finding) bool {
+			return span == expected.span && issue.Message == "The provider's object type has no attribute "+expected.suffix
+		})
+		if index == -1 {
 			t.Errorf("unexpected issue %s: %s", span, issue.Message)
 
 			continue
 		}
 
-		delete(want, span)
-
-		if message := "The provider's object type has no attribute " + suffix; issue.Message != message {
-			t.Errorf("%s: got %q, want %q", span, issue.Message, message)
-		}
+		remaining = slices.Delete(remaining, index, index+1)
 	}
 
-	if len(want) > 0 {
-		t.Errorf("missing findings: %v", want)
+	if len(remaining) > 0 {
+		t.Errorf("missing findings: %v", remaining)
 	}
 }
 
