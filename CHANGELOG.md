@@ -2,6 +2,11 @@
 
 ## [0.1.2](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.1...v0.1.2) (2026-12-02)
 
+### Upgrading from v0.1.1
+
+The default-enabled rule can now report discarded keys in configurations that previously passed lint. It follows keys through variables, selected object members, comprehensions and expanded `merge` arguments, including in repeated resources and dynamic blocks.
+
+Check new findings at the reported use site. Correct misspelled keys, or use a TFLint annotation when the resource intentionally consumes only part of a wider object.
 
 ### Features
 

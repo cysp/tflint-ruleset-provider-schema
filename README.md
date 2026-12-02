@@ -24,16 +24,14 @@ Terraform plans `is_secret = false`. TFLint underlines `is_secert` and suggests
 ## Install
 
 Use Terraform and TFLint on your PATH. CI exercises Terraform 1.16 and 1.17 with
-TFLint 0.66.0. To try the expanded expression support in this checkout, use the
-[source build](DEVELOPMENT.md#try-a-local-build). To install a published release,
-pin its version in `.tflint.hcl`. This configuration installs v0.1.1, which
-supports direct local references and `merge`.
+TFLint 0.66.0. Pin the published plugin in `.tflint.hcl`. To build it from
+source, follow the [local build instructions](DEVELOPMENT.md#try-a-local-build).
 
 ```hcl
 plugin "provider-schema" {
   enabled   = true
   source    = "github.com/cysp/tflint-ruleset-provider-schema"
-  version   = "0.1.1"
+  version   = "0.1.2"
   signature = "attestation"
 }
 ```
