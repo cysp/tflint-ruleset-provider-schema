@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.1](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.0...v0.1.1) (2026-12-02)
+
+
+### Features
+
+* report discarded keys from shared locals and merge ([09d1139](https://github.com/cysp/tflint-ruleset-provider-schema/commit/09d113941ed34fba165bf4825991fd371cbb5e4a))
+
+
+### Tests
+
+* verify use-site exceptions for multiple discarded keys ([2a55c29](https://github.com/cysp/tflint-ruleset-provider-schema/commit/2a55c29eb99a011b6e7b2e775cc0ea9d6bc5e59b))
+
+
+### Refactoring
+
+* preserve authored JSON names and carry diagnostic ranges per use ([19467b4](https://github.com/cysp/tflint-ruleset-provider-schema/commit/19467b48aed2e0ef0ef0a6d5ef0035934385ea0b))
+
 ## 0.1.0 (2026-12-02)
 
 
