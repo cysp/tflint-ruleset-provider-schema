@@ -277,7 +277,7 @@ func testMapKeyIdentity(t *testing.T) {
 	root := fixture(t, "identity")
 	lock := ".terraform.lock.hcl"
 	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "census", lock)))
-	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false", "-lockfile=readonly")
+	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false")
 
 	path := filepath.Join(root, "main.tf")
 	source := string(read(t, path))
@@ -330,7 +330,7 @@ func testMapKeyIdentity(t *testing.T) {
 //nolint:misspell // The fixture reproduces the field typo from chikachow/infrastructure#78.
 func testContentful(t *testing.T) {
 	root := fixture(t, "contentful")
-	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false", "-lockfile=readonly")
+	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false")
 
 	mainPath := filepath.Join(root, "main.tf")
 	mainSource := string(read(t, mainPath))
