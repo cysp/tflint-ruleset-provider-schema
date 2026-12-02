@@ -1,0 +1,158 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	hcljson "github.com/hashicorp/hcl/v2/json"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// A computed result can lose the mark on the input that selected it. HCL
+// object indexing unmarks the index, and can/try turn evaluation errors into
+// unmarked values. Follow these decisions through locals before using the
+// host's result as evidence of a name, a source range or an instance.
+func (reader expressionReader) protectedLookup(expr hcl.Expression) bool {
+	return reader.protectedLocalLookup(expr, map[string]bool{})
+}
+
+func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen map[string]bool) bool {
+	if hcljson.IsJSONExpression(expr) {
+		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.protectedLocalLookup(child, seen) })
+	}
+
+	node, ok := expr.(hclsyntax.Node)
+	if !ok {
+		return false
+	}
+
+	var protected, unboundControl bool
+
+	// A traversal inside a for expression may have the same spelling as a
+	// public module or resource binding. Only the enclosing expression can
+	// evaluate it in the scope of the comprehension's iterator.
+	iteratorRefs := iteratorReferences{}
+	control := reader
+	control.eval = func(part hcl.Expression) (cty.Value, bool) {
+		if iteratorRefs.usedBy(part) {
+			return cty.NilVal, false
+		}
+
+		return reader.value(part)
+	}
+
+	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
+		if protected {
+			return nil
+		}
+
+		switch part := child.(type) {
+		case hclsyntax.ChildScope:
+			iteratorRefs.add(part)
+		case *hclsyntax.IndexExpr:
+			key, known := control.value(part.Key)
+			unboundControl = unboundControl || !known
+			protected = known && key.IsMarked()
+		case *hclsyntax.FunctionCallExpr:
+			name := strings.TrimPrefix(part.Name, "core::")
+			if name == "can" || name == "try" {
+				// Even a failing conversion has dependencies. Inspect its
+				// inputs, since there may be no result value to inspect.
+				var unbound bool
+
+				protected, unbound = control.inputProtection(part)
+				unboundControl = unboundControl || unbound
+			}
+		case *hclsyntax.ScopeTraversalExpr:
+			if !iteratorRefs[part.Traversal.SourceRange()] {
+				protected = reader.protectedLocal(part.Traversal, seen)
+			}
+		}
+
+		return nil
+	})
+
+	// Iterators inside a comprehension cannot be evaluated in isolation.
+	// Without their binding, a protected external input or sensitive() call
+	// could supply the index and lose its mark in HCL's object lookup.
+	if protected || !unboundControl {
+		return protected
+	}
+
+	marked, unavailable := reader.inputProtection(expr)
+
+	return marked || unavailable
+}
+
+type iteratorReferences map[hcl.Range]bool
+
+func (refs iteratorReferences) add(scope hclsyntax.ChildScope) {
+	for _, ref := range scope.Expr.Variables() {
+		if _, bound := scope.LocalNames[ref.RootName()]; bound {
+			refs[ref.SourceRange()] = true
+		}
+	}
+}
+
+func (refs iteratorReferences) usedBy(expr hcl.Expression) bool {
+	if len(refs) == 0 {
+		return false
+	}
+
+	for _, ref := range expr.Variables() {
+		if refs[ref.SourceRange()] {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool) {
+	var marked, unavailable bool
+
+	if node, ok := expr.(hclsyntax.Node); ok {
+		_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
+			if call, ok := child.(*hclsyntax.FunctionCallExpr); ok && strings.TrimPrefix(call.Name, "core::") == "sensitive" {
+				marked = true
+			}
+
+			return nil
+		})
+	}
+
+	if marked {
+		return true, false
+	}
+
+	for _, ref := range expr.Variables() {
+		value, ok := reader.value(&hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: ref.SourceRange()})
+		if ok && value.ContainsMarked() {
+			return true, false
+		}
+
+		unavailable = unavailable || !ok
+	}
+
+	return false, unavailable
+}
+
+func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool) bool {
+	if len(ref) < 2 || ref.RootName() != "local" {
+		return false
+	}
+
+	name, ok := ref[1].(hcl.TraverseAttr)
+	if !ok || seen[name.Name] || reader.locals[name.Name] == nil {
+		return false
+	}
+
+	seen[name.Name] = true
+
+	if reader.moduleEval != nil {
+		reader.eval = reader.moduleEval
+	}
+
+	return reader.protectedLocalLookup(reader.locals[name.Name].Expr, seen)
+}

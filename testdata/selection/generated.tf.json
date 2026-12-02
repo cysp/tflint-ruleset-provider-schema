@@ -1,0 +1,9 @@
+{
+  "resource": {
+    "example_item": {
+      "generated": {
+        "entries": "${[for id in [\"a\", \"bbb\"] : merge({}, {filed = {\"1\" = true, other = false}[var.selector]}) if length(id) > 1]}"
+      }
+    }
+  }
+}

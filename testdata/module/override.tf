@@ -25,3 +25,11 @@ resource "example_item" "dynamic_override" {
 locals {
   shared_entries = [merge({ field = var.key }, { extra = true })]
 }
+
+resource "example_item" "enabled_by_override" {
+  count = 2
+}
+
+resource "example_item" "disabled_by_override" {
+  count = 0
+}

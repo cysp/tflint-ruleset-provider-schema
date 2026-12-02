@@ -7,8 +7,21 @@
           {"${var.key}": true, "feild": "${var.key}"},
           "${merge({field = \"value\", extra = true}, {})}",
           "${merge(local.\u00e9, {})}",
-          "${merge(local.e\u0301, {})}"
+          "${merge(local.e\u0301, {})}",
+          "${local.delivery[\"internal\"]}",
+          "${local.common[var.audience]}",
+          "${local.delivery[var.audience]}"
         ]
+      },
+      "json_instances": {
+        "for_each": {"bad": "[{\"json_instance_extra\":true}]", "good": "[]"},
+        "entries": "${jsondecode(each.value)}"
+      },
+      "json_comprehension": {
+        "entries": "${[for x in [1, 2] : { json_extra = { protected_name = true }[var.sensitive_key] }]}"
+      },
+      "protected_fallback": {
+        "entries": ["${try(tobool(var.sensitive_key), false) ? {shared=true, true_only=true} : {shared=true, fallback_only=true}}"]
       }
     }
   }

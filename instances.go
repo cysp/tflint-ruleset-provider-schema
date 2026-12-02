@@ -1,0 +1,408 @@
+package main
+
+import (
+	"iter"
+	"maps"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	hcljson "github.com/hashicorp/hcl/v2/json"
+	"github.com/terraform-linters/tflint-plugin-sdk/terraform/lang/marks"
+	"github.com/terraform-linters/tflint-plugin-sdk/tflint"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
+	"github.com/zclconf/go-cty/cty/gocty"
+)
+
+// TFLint's EvaluateExpr operates in module scope. Iterators belong to an
+// individual resource or dynamic block and are inherited by its descendants.
+type evaluationScope struct {
+	module         func(hcl.Expression) (cty.Value, bool)
+	files          map[string]*hcl.File
+	deferredLocals map[string]bool
+	locals         hcl.Attributes
+	variables      map[string]cty.ValueMarks
+	iterators      map[string]cty.Value
+	unbound        bool // the enclosing expansion could have sampled or disclosed a selector
+}
+
+func moduleScope(runner tflint.Runner, mod module) evaluationScope {
+	cache := map[hcl.Range]cty.Value{}
+
+	evaluate := func(expr hcl.Expression) (cty.Value, bool) {
+		span := expr.Range()
+
+		file := mod.files[span.Filename]
+		if file == nil || !span.CanSliceBytes(file.Bytes) ||
+			strings.HasSuffix(span.Filename, ".json") && !hcljson.IsJSONExpression(expr) {
+			// The SDK reparses the bytes at the range. Decoded JSON template
+			// fragments are native HCL expressions with synthetic positions.
+			return cty.NilVal, false
+		}
+
+		if value, found := cache[span]; found {
+			return value, value != cty.NilVal
+		}
+
+		var value cty.Value
+
+		err := runner.EvaluateExpr(expr, &value, nil)
+		if err != nil {
+			value = cty.NilVal
+		}
+
+		cache[span] = value
+
+		return value, value != cty.NilVal
+	}
+
+	return evaluationScope{
+		module:         evaluate,
+		files:          mod.files,
+		locals:         mod.locals,
+		variables:      mod.variables,
+		deferredLocals: map[string]bool{},
+	}
+}
+
+func (scope evaluationScope) withIterator(name string, value cty.Value) evaluationScope {
+	bindings := make(map[string]cty.Value, len(scope.iterators)+1)
+	maps.Copy(bindings, scope.iterators)
+
+	bindings[name] = value
+	scope.iterators = bindings
+
+	return scope
+}
+
+func (scope evaluationScope) dependsOnIterator(expr hcl.Expression) bool {
+	if len(scope.iterators) == 0 {
+		return false
+	}
+
+	for _, ref := range expr.Variables() {
+		if scope.bindsIterator(ref.RootName(), expr) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (scope evaluationScope) bindsIterator(name string, expr hcl.Expression) bool {
+	if _, found := scope.iterators[name]; !found {
+		return false
+	}
+
+	// A shared local's children may be read lazily from its consumer.
+	// They still use module scope.
+	for _, local := range scope.locals {
+		if local.Expr.Range().Overlaps(expr.Range()) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
+	if scope.deferred(expr) {
+		return cty.DynamicVal, true
+	}
+
+	if !scope.dependsOnIterator(expr) {
+		if value, ok := scope.module(expr); ok {
+			return value, true
+		}
+
+		scope.iterators = nil
+	}
+
+	refs := expr.Variables()
+
+	// Resolve module references separately so that a local used alongside
+	// an iterator still sees the module's original lexical scope.
+	variables := make(map[string]cty.Value, len(refs))
+	members := map[string]map[string]cty.Value{}
+
+	for _, ref := range refs {
+		name := ref.RootName()
+		if bound, found := scope.iterators[name]; found {
+			variables[name] = bound
+
+			continue
+		}
+
+		var (
+			attr   hcl.TraverseAttr
+			member bool
+		)
+		if len(ref) > 1 {
+			attr, member = ref[1].(hcl.TraverseAttr)
+		}
+
+		if !member {
+			// An outer comprehension iterator can be a value in its own right.
+			root := ref[:1]
+
+			value, ok := scope.module(&hclsyntax.ScopeTraversalExpr{Traversal: root, SrcRange: root.SourceRange()})
+			if !ok {
+				return cty.NilVal, false
+			}
+
+			variables[name] = value
+
+			continue
+		}
+
+		if members[name] == nil {
+			members[name] = map[string]cty.Value{}
+		}
+
+		value, ok := scope.moduleMember(ref[:2], attr.Name)
+		if !ok {
+			return cty.NilVal, false
+		}
+
+		members[name][attr.Name] = value
+	}
+
+	for name, attrs := range members {
+		if _, whole := variables[name]; !whole {
+			variables[name] = cty.ObjectVal(attrs)
+		}
+	}
+
+	value, diags := expr.Value(&hcl.EvalContext{Variables: variables})
+
+	return value, !diags.HasErrors()
+}
+
+func (scope evaluationScope) moduleMember(ref hcl.Traversal, attr string) (cty.Value, bool) {
+	if ref.RootName() == "local" {
+		if local := scope.locals[attr]; local != nil {
+			return scope.module(local.Expr)
+		}
+	}
+
+	span := ref.SourceRange()
+	if ref.RootName() == "var" && strings.HasSuffix(span.Filename, ".json") {
+		if protected, declared := scope.variables[attr]; declared {
+			return cty.DynamicVal.WithMarks(protected), true
+		}
+	}
+
+	return scope.module(&hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: span})
+}
+
+func (resource resourceConfig) instances(scope evaluationScope, reader expressionReader) iter.Seq[evaluationScope] {
+	return func(yield func(evaluationScope) bool) {
+		switch {
+		case resource.count != nil && resource.forEach != nil:
+			return
+		case resource.count != nil:
+			value, ok := scope.evaluate(resource.count)
+			if !ok || value.IsNull() || value.HasMark(marks.Ephemeral) || reader.protectedLookup(resource.count) {
+				return
+			}
+
+			// A direct sensitive count still has public Terraform instance indexes.
+			count, _ := value.Unmark()
+			for i := range minimumCount(count) {
+				if !yield(scope.withIterator("count", cty.ObjectVal(map[string]cty.Value{"index": cty.NumberIntVal(int64(i))}))) {
+					return
+				}
+			}
+		case resource.forEach != nil:
+			scope.forEachInstances(resource.forEach, reader)(yield)
+		default:
+			yield(scope)
+		}
+	}
+}
+
+func (scope evaluationScope) forEachInstances(expr hcl.Expression, reader expressionReader) iter.Seq[evaluationScope] {
+	return func(yield func(evaluationScope) bool) {
+		protected := reader.protectedLookup(expr)
+		if scope.deferred(expr) {
+			reader.publicInstances(scope, "each", expr, protected)(yield)
+
+			return
+		}
+
+		value, ok := scope.evaluate(expr)
+		if !ok || value.IsNull() || value.IsMarked() {
+			return
+		}
+
+		typ := value.Type()
+		if !typ.IsMapType() && !typ.IsObjectType() && !typ.Equals(cty.Set(cty.String)) {
+			return
+		}
+
+		if protected {
+			reader.publicInstances(scope, "each", expr, true)(yield)
+
+			return
+		}
+
+		scope.collection("each", value)(yield)
+	}
+}
+
+// An unresolved selector may choose different maps containing a common key, or
+// different nonempty maps with no common key at all. Only those public facts
+// can establish an iteration; the host's selected keys, values and ordinal
+// must not refine it.
+func (reader expressionReader) publicInstances(scope evaluationScope, name string, expr hcl.Expression, protected bool) iter.Seq[evaluationScope] {
+	return func(yield func(evaluationScope) bool) {
+		scope.unbound = true
+
+		unknown := cty.DynamicVal
+		if protected {
+			unknown = unknown.Mark(marks.Sensitive)
+		}
+
+		visit := func(key cty.Value, source sourceExpr) bool {
+			value := source.iterationValue(reader, unknown)
+
+			return yield(scope.withIterator(name, cty.ObjectVal(map[string]cty.Value{"key": key, "value": value})))
+		}
+
+		collection := reader.inspect(expr)
+		for member := range collection.members {
+			if member.literal && !visit(cty.StringVal(member.name), member.value) {
+				return
+			}
+		}
+
+		for i, element := range collection.indexedElements {
+			key := unknown
+			if !collection.unordered {
+				key = cty.NumberIntVal(int64(i))
+			}
+
+			if !visit(key, element) {
+				return
+			}
+		}
+
+		if len(collection.present) == 0 && len(collection.elements) == 0 && collection.hasElement() {
+			visit(unknown, sourceExpr{})
+		}
+	}
+}
+
+// A protected selection can hide one field while public siblings still have
+// an independently authored shape. Without that evidence, keep its mark.
+func (source sourceExpr) iterationValue(reader expressionReader, unknown cty.Value) cty.Value {
+	if source.expr == nil {
+		return unknown
+	}
+
+	reader = source.reader(reader)
+	if !unknown.IsMarked() {
+		return reader.alternativeValue(source.expr)
+	}
+
+	if partial := reader.reconstructAlternative(source.expr); partial.IsKnown() {
+		return partial
+	}
+
+	return unknown
+}
+
+// count must eventually be a whole, nonnegative number. A refined unknown
+// count may guarantee an initial range of instance indexes.
+func minimumCount(value cty.Value) int {
+	count, err := convert.Convert(value, cty.Number)
+	if err != nil {
+		return 0
+	}
+
+	if !count.IsKnown() {
+		bound, inclusive := count.Range().NumberLowerBound()
+		if !count.Range().DefinitelyNotNull() || !bound.IsKnown() || bound.RawEquals(cty.NegativeInfinity) {
+			return 0
+		}
+
+		count, err = stdlib.Ceil(bound)
+		if err != nil {
+			return 0
+		}
+
+		if !inclusive && count.RawEquals(bound) {
+			count = count.Add(cty.NumberIntVal(1))
+		}
+	}
+
+	var total int
+
+	err = gocty.FromCtyValue(count, &total)
+	if err != nil {
+		return 0
+	}
+
+	return total
+}
+
+func (scope evaluationScope) collection(name string, collection cty.Value) iter.Seq[evaluationScope] {
+	return func(yield func(evaluationScope) bool) {
+		values, protected := collection.Unmark()
+		for key, value := range knownElements(values) {
+			iterator := cty.ObjectVal(map[string]cty.Value{
+				"key": key.WithMarks(protected), "value": value.WithMarks(protected),
+			})
+			if !yield(scope.withIterator(name, iterator)) {
+				return
+			}
+		}
+	}
+}
+
+// An unknown collection can still have a known shape or a positive minimum
+// length. Only visit elements whose existence follows from that evidence.
+func knownElements(values cty.Value) iter.Seq2[cty.Value, cty.Value] {
+	return func(yield func(cty.Value, cty.Value) bool) {
+		typ := values.Type()
+		if values.IsNull() || !typ.IsCollectionType() && !typ.IsTupleType() && !typ.IsObjectType() {
+			return
+		}
+
+		if values.IsKnown() {
+			values.Elements()(yield)
+
+			return
+		}
+
+		if !values.Range().DefinitelyNotNull() {
+			return
+		}
+
+		switch {
+		case typ.IsObjectType():
+			for key, element := range typ.AttributeTypes() {
+				if !yield(cty.StringVal(key), cty.UnknownVal(element)) {
+					return
+				}
+			}
+		case typ.IsTupleType():
+			for i, element := range typ.TupleElementTypes() {
+				if !yield(cty.NumberIntVal(int64(i)), cty.UnknownVal(element)) {
+					return
+				}
+			}
+		case values.Range().LengthLowerBound() > 0:
+			key := cty.UnknownVal(cty.String)
+			if typ.IsListType() {
+				key = cty.Zero
+			} else if typ.IsSetType() {
+				key = cty.UnknownVal(typ.ElementType())
+			}
+
+			yield(key, cty.UnknownVal(typ.ElementType()))
+		}
+	}
+}

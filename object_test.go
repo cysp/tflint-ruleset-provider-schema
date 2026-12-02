@@ -79,6 +79,18 @@ func TestObjectKeys(t *testing.T) {
 			want:   []string{"extra"},
 		},
 		{
+			name:   "expanded merge replaces earlier nested objects in order",
+			typ:    cty.Map(child),
+			source: `core::merge({ a = { lost = true } }, [{ a = { also_lost = true } }, null, { a = { kept = var.value } }]...)`,
+			want:   []string{"kept"},
+		},
+		{
+			name:   "unknown expansion may replace values but cannot remove keys",
+			typ:    cty.Object(map[string]cty.Type{"a": child}),
+			source: `merge({ a = { uncertain = true }, extra = true }, var.operands...)`,
+			want:   []string{"extra"},
+		},
+		{
 			name:   "JSON string containing a traversal is literal",
 			json:   true,
 			typ:    child,
@@ -115,16 +127,14 @@ func TestObjectKeys(t *testing.T) {
 
 			reader := expressionReader{files: map[string]*hcl.File{expr.Range().Filename: {Bytes: src}}}
 
-			err := reader.checkAttribute(sourceExpr{expr: expr}, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_ string, at hcl.Range) error {
+			reader.checkAttribute(sourceExpr{expr: expr}, &tfjson.SchemaAttribute{AttributeType: testCase.typ}, func(_, _ string, at hcl.Range) {
 				spans = append(spans, string(at.SliceBytes(src)))
-
-				return nil
 			})
 
 			slices.Sort(spans)
 
-			if err != nil || !slices.Equal(spans, testCase.want) {
-				t.Fatalf("reported key spans = %q, want %q, error = %v", spans, testCase.want, err)
+			if !slices.Equal(spans, testCase.want) {
+				t.Fatalf("reported key spans = %q, want %q", spans, testCase.want)
 			}
 		})
 	}

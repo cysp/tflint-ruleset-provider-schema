@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,6 +35,8 @@ func TestPlugin(t *testing.T) {
 	t.Run("module", testModule)
 	t.Run("uninitialized", testUninitialized)
 	t.Run("census", testCensus)
+	t.Run("map key identity", testMapKeyIdentity)
+	t.Run("contentful", testContentful)
 }
 
 func testModule(t *testing.T) {
@@ -51,11 +54,38 @@ func testModule(t *testing.T) {
 	}
 
 	checkLint(t, root, []finding{
+		{"module/expressions.tf:28,5-31", `"selection_extra".`},
+		{"module/expressions.tf:29,29-52", `"selection_extra".`},
+		{"module/expressions.tf:30,11-25", `"selection_extra".`},
+		{"module/expressions.tf:32,5-31", `"common_extra".`},
+		{"module/expressions.tf:33,5-78", `"common_extra".`},
+		{"module/expressions.tf:42,13-28", `"generated_extra".`},
+		{"module/expressions.tf:46,13-53", `"decoded_extra".`},
+		{"module/expressions.tf:53,7-18", `"public_name".`},
+		{"module/expressions.tf:59,15-25", `"selection_extra".`},
+		{"module/expressions.tf:64,14-65", `"selection_extra".`},
+		{"module/expressions.tf:87,39-53", `"generated_block_extra".`},
+		{"module/expressions.tf:94,34-52", `"legacy_block_extra".`},
+		{"module/expressions.tf:100,14-36", `"instance_extra".`},
+		{"module/expressions.tf:105,14-65", `"selection_extra".`},
+		{"module/expressions.tf:121,14-36", `"public_common".`},
+		{"module/expressions.tf:133,36-52", `"public_iteration".`},
+		{"module/expressions.tf:140,57-71", `"public_dynamic".`},
+		{"module/expressions.tf:153,5-110", `"shared".`},
+		{"module/expressions.tf:177,13-36", `"public_extra".`},
+		{"module/expressions.tf:195,16-39", `"copy_0".`},
+		{"module/expressions.tf:195,16-39", `"copy_1".`},
+		{"module/json.tf.json:21,20-106", `"json_extra".`},
+		{"module/json.tf.json:24,21-131", `"shared".`},
 		{"module/json.tf.json:6,11-26", `"surplus".`},
 		{"module/json.tf.json:7,32-39", `"feild".`},
 		{"module/json.tf.json:8,11-60", `"extra".`},
 		{"module/json.tf.json:9,11-39", `"composed".`},
 		{"module/json.tf.json:10,11-40", `"decomposed".`},
+		{"module/json.tf.json:11,11-44", `"selection_extra".`},
+		{"module/json.tf.json:12,11-42", `"common_extra".`},
+		{"module/json.tf.json:18,20-47", `"json_instance_extra".`},
+		{"module/main.tf:19,5-13", `"surplus".`},
 		{"module/main.tf:20,8-18", `"surplus".`},
 		{"module/main.tf:21,25-30", `"feild".`},
 		{"module/main.tf:26,38-49", `"other-key".`},
@@ -74,6 +104,84 @@ func testModule(t *testing.T) {
 		if calls := string(read(t, filepath.Join(dir, "calls"))); calls != "blue: providers schema -json -no-color\n" {
 			t.Errorf("schema workspace and command in %s: %q", dir, calls)
 		}
+	}
+
+	t.Run("selector", func(t *testing.T) {
+		dir := fixture(t, "selection")
+		write(t, filepath.Join(dir, "schema.json"), read(t, filepath.Join(root, "schema.json")))
+		testSelector(t, dir)
+	})
+
+	t.Run("dynamic iterator scope", func(t *testing.T) {
+		dir := fixture(t, "iterator-scope")
+		write(t, filepath.Join(dir, "schema.json"), read(t, filepath.Join(root, "schema.json")))
+		testIteratorScope(t, dir)
+	})
+
+	t.Run("dynamic block input", func(t *testing.T) {
+		dir := fixture(t, "iteration")
+		write(t, filepath.Join(dir, "schema.json"), read(t, filepath.Join(root, "schema.json")))
+
+		testIteration(t, dir)
+	})
+}
+
+func testSelector(t *testing.T, root string) {
+	t.Helper()
+
+	path := filepath.Join(root, "main.tf")
+	source := string(read(t, path))
+	generated := []finding{
+		{"selection/generated.tf:3,5-9", `"filed". Did you mean "field"?`},
+		{"selection/generated.tf.json:5,20-138", `"filed". Did you mean "field"?`},
+		{"selection/generated.tf:15,14-31", `"filed". Did you mean "field"?`},
+	}
+
+	for _, mark := range []string{"sensitive", "ephemeral", "public"} {
+		t.Run(mark, func(t *testing.T) {
+			setting := mark + " = true"
+			if mark == "public" {
+				setting = "sensitive = false"
+			}
+
+			write(t, path, []byte(strings.Replace(source, "sensitive = true", setting, 1)))
+
+			for _, input := range []string{"1", "other"} {
+				t.Run(input, func(t *testing.T) {
+					t.Setenv("TF_VAR_selector", input)
+
+					want := []finding{{"selection/main.tf:12,5-112", `"shared".`}}
+
+					if mark == "public" {
+						span := "selection/main.tf:12,21-66"
+						branch := `"numeric_only".`
+						choice := `"first_choice".`
+
+						if input == "other" {
+							span = "selection/main.tf:12,69-112"
+							branch = `"other_only".`
+							choice = `"second_choice".`
+						}
+
+						want = []finding{
+							{span, `"shared".`},
+							{span, branch},
+							{"selection/shadow.tf:11,54-78", choice},
+							{"selection/shadow.tf:16,56-81", choice},
+						}
+
+						if input == "1" {
+							want = append(want, finding{"selection/main.tf:18,16-26", `"count_only".`})
+							want = append(want, finding{"selection/generated.tf:15,35-53", `"numeric_title".`})
+						} else {
+							want = append(want, finding{"selection/generated.tf:15,35-53", `"other_title".`})
+						}
+					}
+
+					checkLint(t, root, slices.Concat(generated, want))
+				})
+			}
+		})
 	}
 }
 
@@ -104,23 +212,16 @@ func testCensus(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			corrected := name == "corrected"
 			if corrected {
-				fix := strings.NewReplacer("is_secert", "is_secret", "-2 = true", "is_secret = true")
+				fix := strings.NewReplacer("is_secert", "is_secret", "is_secrt", "is_secret", "-2 = true", "is_secret = true")
 
-				for _, name := range []string{"override.tf", "main.tf.json", "main.tf"} {
+				for _, name := range []string{"override.tf", "main.tf.json", "main.tf", "iteration.tf"} {
 					path := filepath.Join(root, name)
 					write(t, path, []byte(fix.Replace(string(read(t, path)))))
 				}
 			}
 
-			run(t, root, 0, "terraform", "validate")
-			run(t, root, 0, "terraform", "plan", "-input=false", "-refresh=false", "-out=example.plan")
-
-			var plan tfjson.Plan
-
-			err := json.Unmarshal(run(t, root, 0, "terraform", "show", "-json", "example.plan"), &plan)
-			if err != nil {
-				t.Fatal(err)
-			}
+			plan := terraformPlan(t, root)
+			checkOutput(t, plan, "iterated_secrets", map[string]any{"direct": corrected, "shared": corrected})
 
 			header := map[string]any{"value": "placeholder", "is_secret": corrected}
 			want := map[string]any{
@@ -132,7 +233,7 @@ func testCensus(t *testing.T) {
 				"projection": map[string]any{"value": "projected", "is_secret": false},
 			}
 
-			if plan.PlannedValues == nil || plan.PlannedValues.Outputs["headers"] == nil {
+			if plan.PlannedValues.Outputs["headers"] == nil {
 				t.Fatal("Terraform plan is missing the headers output")
 			}
 
@@ -150,6 +251,8 @@ func testCensus(t *testing.T) {
 					finding{"census/override.tf:12,24-36", `"is_secert". Did you mean "is_secret"?`},
 					finding{"census/override.tf:15,42-44", `"-2".`},
 					finding{"census/main.tf.json:20,15-26", `"is_secert". Did you mean "is_secret"?`},
+					finding{"census/iteration.tf:19,37-54", `"is_secert". Did you mean "is_secret"?`},
+					finding{"census/iteration.tf:19,37-54", `"is_secrt". Did you mean "is_secret"?`},
 				)
 			}
 
@@ -168,6 +271,202 @@ func testCensus(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testMapKeyIdentity(t *testing.T) {
+	root := fixture(t, "identity")
+	lock := ".terraform.lock.hcl"
+	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "census", lock)))
+	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false", "-lockfile=readonly")
+
+	path := filepath.Join(root, "main.tf")
+	source := string(read(t, path))
+
+	for _, keys := range []string{"deferred", "same", "distinct"} {
+		t.Run(keys, func(t *testing.T) {
+			config := source
+			wantHeaders := map[string]any{"last": map[string]any{"value": "effective", "is_secret": true}}
+
+			var want []finding
+
+			if keys != "deferred" {
+				config = strings.Replace(config, "uuid()", `"last"`, 1)
+			}
+
+			if keys == "distinct" {
+				config = strings.Replace(config, "(local.header_key)", `"first"`, 1)
+				wantHeaders["first"] = map[string]any{"value": "overwritten", "is_secret": false}
+				want = []finding{{"identity/main.tf:28,22-35", `"is_secert". Did you mean "is_secret"?`}}
+			}
+
+			write(t, path, []byte(config))
+
+			plan := terraformPlan(t, root)
+			output := plan.OutputChanges["merged_headers"]
+
+			switch {
+			case output == nil:
+				t.Fatal("Terraform plan is missing the merged headers")
+			case keys == "deferred":
+				if output.AfterUnknown != true {
+					t.Errorf("planned merged headers after_unknown = %#v, want true", output.AfterUnknown)
+				}
+
+				// Console resolves the shared UUID in one evaluation, so we can
+				// check which header survives even though the plan defers its key.
+				expr := `one(values(local.headers)) == { value = "effective", is_secret = true }`
+				if got := string(runWithInput(t, root, expr+"\n", 0, "terraform", "console")); strings.TrimSpace(got) != "true" {
+					t.Errorf("effective merged header did not match: %s", got)
+				}
+			case !reflect.DeepEqual(output.After, wantHeaders):
+				t.Errorf("planned merged headers = %#v, want %#v", output.After, wantHeaders)
+			}
+
+			checkLint(t, root, want)
+		})
+	}
+}
+
+//nolint:misspell // The fixture reproduces the field typo from chikachow/infrastructure#78.
+func testContentful(t *testing.T) {
+	root := fixture(t, "contentful")
+	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false", "-lockfile=readonly")
+
+	mainPath := filepath.Join(root, "main.tf")
+	mainSource := string(read(t, mainPath))
+	generatedPath := filepath.Join(root, "generated.tf")
+	generatedSource := string(read(t, generatedPath))
+
+	for _, variant := range []struct {
+		name, filter                   string
+		internalFields, externalFields int
+	}{
+		{"no filter", "", 2, 2},
+		{"public filter", " if var.enabled", 2, 2},
+		{"iterator filter", " if length(id) > 5", 1, 1},
+		{"excluded", " if var.enabled", 0, 0},
+		{"protected filter", ` if var.audience == "internal"`, 2, 0},
+		{"public value", "", 2, 2},
+		{"corrected", " if var.enabled", 2, 2},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			corrected := variant.name == "corrected"
+			mainConfig := mainSource
+			generated := strings.ReplaceAll(generatedSource, " if var.enabled", variant.filter)
+
+			var want []finding
+
+			if corrected {
+				mainConfig = strings.ReplaceAll(mainConfig, "ommitted", "omitted")
+				generated = strings.ReplaceAll(generated, "ommitted", "omitted")
+			} else {
+				const typo = `"ommitted". Did you mean "omitted"?`
+
+				want = append(want, finding{"contentful/main.tf:38,27-50", typo})
+				if variant.internalFields > 0 && variant.externalFields > 0 {
+					want = append(want,
+						finding{"contentful/generated.tf:20,5-13", typo},
+						finding{"contentful/generated.tf:43,5-13", typo},
+					)
+				}
+			}
+
+			if variant.name == "public value" {
+				generated = strings.Replace(generated, "sensitive = true", "sensitive = false", 1)
+			}
+
+			t.Setenv("TF_VAR_enabled", strconv.FormatBool(variant.name != "excluded"))
+			write(t, mainPath, []byte(mainConfig))
+			write(t, generatedPath, []byte(generated))
+
+			for _, audience := range []string{"internal", "external"} {
+				t.Run(audience, func(t *testing.T) {
+					t.Setenv("TF_VAR_audience", audience)
+
+					count := variant.externalFields
+					if audience == "internal" {
+						count = variant.internalFields
+					}
+
+					omitted := slices.Repeat([]any{corrected && audience == "internal"}, count)
+					plan := terraformPlan(t, root)
+					checkOutput(t, plan, "generated_omitted", map[string]any{"literal": omitted, "merged": omitted})
+					checkOutput(t, plan, "subtitle_omitted", corrected)
+					checkLint(t, root, want)
+				})
+			}
+		})
+	}
+
+	t.Run("nested merge", func(t *testing.T) {
+		write(t, mainPath, []byte(strings.ReplaceAll(mainSource, "ommitted", "omitted")))
+		write(t, generatedPath, []byte(strings.ReplaceAll(generatedSource, "ommitted", "omitted")))
+		testGeneratedItems(t, root)
+	})
+}
+
+func testGeneratedItems(t *testing.T, root string) {
+	t.Helper()
+
+	path := filepath.Join(root, "items.tf")
+	source := string(read(t, path))
+
+	for _, winner := range []string{"correct", "misspelled"} {
+		t.Run(winner+" last", func(t *testing.T) {
+			typo := winner == "misspelled"
+			config := source
+
+			var want []finding
+
+			if typo {
+				config = strings.Replace(source, "local.misspelled, local.correct", "local.correct, local.misspelled", 1)
+				want = []finding{{"contentful/items.tf:22,21-39", `"validatons". Did you mean "validations"?`}}
+			}
+
+			write(t, path, []byte(config))
+
+			for _, audience := range []string{"internal", "external"} {
+				t.Run(audience, func(t *testing.T) {
+					t.Setenv("TF_VAR_audience", audience)
+
+					// The provider drops the typo, so both orders plan empty validations.
+					// Also check the keys of the object before conversion to establish the winner.
+					checkOutput(t, terraformPlan(t, root), "array_items", map[string]any{
+						"authored_typo": typo, "planned_validations": []any{},
+					})
+					checkLint(t, root, want)
+				})
+			}
+		})
+	}
+}
+
+func checkOutput(t *testing.T, plan tfjson.Plan, name string, want any) {
+	t.Helper()
+
+	output := plan.PlannedValues.Outputs[name]
+	if output == nil || !reflect.DeepEqual(output.Value, want) {
+		t.Errorf("planned %s = %+v, want %#v", name, output, want)
+	}
+}
+
+func terraformPlan(t *testing.T, root string) tfjson.Plan {
+	t.Helper()
+	run(t, root, 0, "terraform", "validate")
+	run(t, root, 0, "terraform", "plan", "-input=false", "-refresh=false", "-out=example.plan")
+
+	var plan tfjson.Plan
+
+	err := json.Unmarshal(run(t, root, 0, "terraform", "show", "-json", "example.plan"), &plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if plan.PlannedValues == nil {
+		t.Fatal("Terraform plan is missing the planned values")
+	}
+
+	return plan
 }
 
 type lintReport struct {
@@ -261,8 +560,15 @@ func fixture(t *testing.T, name string) string {
 
 func run(t *testing.T, dir string, code int, tool string, args ...string) []byte {
 	t.Helper()
+
+	return runWithInput(t, dir, "", code, tool, args...)
+}
+
+func runWithInput(t *testing.T, dir, input string, code int, tool string, args ...string) []byte {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), tool, args...)
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 
 	var stderr bytes.Buffer
 

@@ -9,10 +9,12 @@ import (
 	"sync"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/gohcl"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	tfjson "github.com/hashicorp/terraform-json"
 	tfaddr "github.com/hashicorp/terraform-registry-address"
 	"github.com/terraform-linters/tflint-plugin-sdk/logger"
+	"github.com/terraform-linters/tflint-plugin-sdk/terraform/lang/marks"
 	"github.com/terraform-linters/tflint-plugin-sdk/tflint"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -21,6 +23,8 @@ type (
 	resourceName   struct{ typ, name string }
 	resourceConfig struct {
 		provider hcl.Expression
+		count    hcl.Expression
+		forEach  hcl.Expression
 		bodies   []hcl.Body
 	}
 	providerSource struct {
@@ -31,6 +35,7 @@ type (
 		dir       string
 		files     map[string]*hcl.File
 		locals    hcl.Attributes
+		variables map[string]cty.ValueMarks
 		resources map[resourceName]resourceConfig
 		providers map[string]providerSource
 	}
@@ -45,6 +50,7 @@ func readModule(runner tflint.Runner) (module, error) {
 	mod := module{
 		files:     files,
 		locals:    hcl.Attributes{},
+		variables: map[string]cty.ValueMarks{},
 		resources: make(map[resourceName]resourceConfig),
 		providers: make(map[string]providerSource),
 	}
@@ -69,7 +75,10 @@ func readModule(runner tflint.Runner) (module, error) {
 
 	for _, path := range append(primary, overrides...) {
 		content, _, diags := files[path].Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
-			{Type: "resource", LabelNames: []string{"type", "name"}}, {Type: "terraform"}, {Type: "locals"},
+			{Type: "resource", LabelNames: []string{"type", "name"}},
+			{Type: "terraform"},
+			{Type: "locals"},
+			{Type: "variable", LabelNames: []string{"name"}},
 		}})
 		if diags.HasErrors() {
 			return mod, fmt.Errorf("reading %s: %w", path, diags)
@@ -79,6 +88,8 @@ func readModule(runner tflint.Runner) (module, error) {
 			switch block.Type {
 			case "resource":
 				err = mod.addResource(block)
+			case "variable":
+				mod.addVariable(block)
 			case "locals":
 				attrs, diags := block.Body.JustAttributes()
 				if diags.HasErrors() {
@@ -97,6 +108,31 @@ func readModule(runner tflint.Runner) (module, error) {
 	}
 
 	return mod, nil
+}
+
+// A decoded JSON interpolation may have no independently evaluable source
+// range. Preserve the input's declared protection even for an unknown value.
+func (m module) addVariable(block *hcl.Block) {
+	name := block.Labels[0]
+	if m.variables[name] == nil {
+		m.variables[name] = cty.ValueMarks{}
+	}
+
+	content, _, _ := block.Body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{
+		{Name: "sensitive"}, {Name: "ephemeral"},
+	}})
+	for flag, mark := range map[string]any{"sensitive": marks.Sensitive, "ephemeral": marks.Ephemeral} {
+		if attr := content.Attributes[flag]; attr != nil {
+			var enabled bool
+
+			diags := gohcl.DecodeExpression(attr.Expr, nil, &enabled)
+			if !diags.HasErrors() && !enabled {
+				delete(m.variables[name], mark)
+			} else {
+				m.variables[name][mark] = struct{}{}
+			}
+		}
+	}
 }
 
 func (m module) addRequiredProviders(runner tflint.Runner, body hcl.Body) error {
@@ -139,6 +175,14 @@ func (m module) addResource(block *hcl.Block) error {
 	name := resourceName{block.Labels[0], block.Labels[1]}
 
 	resource := m.resources[name]
+	if attr := meta.Attributes["count"]; attr != nil {
+		resource.count = attr.Expr
+	}
+
+	if attr := meta.Attributes["for_each"]; attr != nil {
+		resource.forEach = attr.Expr
+	}
+
 	if attr := meta.Attributes["provider"]; attr != nil {
 		resource.provider = attr.Expr
 	}

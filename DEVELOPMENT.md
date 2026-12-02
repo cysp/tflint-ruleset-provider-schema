@@ -28,10 +28,17 @@ run the executable tests and unit tests together:
 go test -race -shuffle=on -count=1 -tags=integration ./...
 ```
 
-The executable tests create temporary roots. They install a released provider
-and compare the lint diagnostic with a local Terraform plan before and after a
+The executable tests create temporary roots. They install pinned, released providers
+and compare lint diagnostics with local Terraform plans before and after a
 correction. The controlled schema fixture exercises cases such as two providers
 offering the same resource type.
+
+When changing expression evaluation, check a value that TFLint can compute but
+Terraform defers until apply. For a protected selector, vary a harmless input
+and compare the complete diagnostics, including their source ranges. Also check
+that a protected field value leaves its independently authored key reportable.
+For generated objects, vary how the body is built independently of which
+elements exist. Check both a surviving typo and one excluded or overwritten.
 
 For Go changes, run `golangci-lint run` and `golangci-lint fmt --diff` with
 the [pinned linter](.golangci-lint-version). The [CI workflow](.github/workflows/ci.yml)
