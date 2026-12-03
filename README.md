@@ -116,7 +116,8 @@ protected value stored under a public key, including in an object generated
 by a comprehension, leaves the key eligible for a finding.
 A public index can establish which `try` argument supplies the object, including
 when an object uses computed key names, a `for` expression builds the
-collection, or `merge` expands a public argument sequence with `...`.
+collection, or `merge` expands a public argument sequence with `...`. A
+public conditional and `reverse` can also preserve evidence of a missing member.
 A sensitive value under a different key leaves membership public. A sibling
 expression that can fail may still change which argument succeeds. If a protected
 input can make an argument fail, the rule checks keys shared by every
