@@ -99,15 +99,20 @@ func (*iterationBindings) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostic
 	return cty.ObjectVal(ctx.Variables), nil
 }
 
+// Recover authored positions and public fields when a sibling is protected
+// or deferred until apply. A splat can also iterate a single non-null object.
+func (reader expressionReader) iterationInput(expr hcl.Expression) cty.Value {
+	if input, ok := reader.value(expr); ok && input.IsKnown() && !input.IsMarked() && !reader.protectedLookup(expr) {
+		return input
+	}
+
+	return reader.alternativeValue(expr)
+}
+
 func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr) cty.Value {
-	input, ok := reader.value(expr.CollExpr)
-	if !ok || !knownCollection(input) || reader.protectedLookup(expr.CollExpr) {
-		// Recover authored positions and public fields without sampling protected
-		// or plan-deferred values elsewhere in the same collection.
-		input = reader.alternativeValue(expr.CollExpr)
-		if !knownCollection(input) {
-			return cty.NilVal
-		}
+	input := reader.iterationInput(expr.CollExpr)
+	if !knownCollection(input) {
+		return cty.NilVal
 	}
 
 	projected := *expr

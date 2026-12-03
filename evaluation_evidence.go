@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	hcljson "github.com/hashicorp/hcl/v2/json"
@@ -66,6 +68,10 @@ func (reader expressionReader) evaluationEvidence(expr hcl.Expression) evaluatio
 		return result
 	}
 
+	if call, isCall := expr.(*hclsyntax.FunctionCallExpr); isCall && strings.TrimPrefix(call.Name, "core::") == "convert" && len(call.Args) == 2 && !call.ExpandFinal {
+		return reader.conversionEvidence(call)
+	}
+
 	// Unknown host values still supply evidence. The raw success or failure
 	// of an operation on a protected input cannot decide whether to report.
 	marked, _ := reader.inputProtection(expr)
@@ -91,6 +97,29 @@ func (reader expressionReader) nativeEvaluation(expr hcl.Expression) evaluationE
 
 	_, diags := expr.Value(ctx)
 	if diags.HasErrors() {
+		return evaluationError
+	}
+
+	return possibleValue
+}
+
+func (reader expressionReader) conversionEvidence(call *hclsyntax.FunctionCallExpr) evaluationEvidence {
+	source := call.Args[0]
+
+	input := reader.evaluationEvidence(source)
+	if input != possibleValue {
+		return input
+	}
+
+	target := parseConstraint(call.Args[1])
+
+	value, ok := reader.publicOperand(source)
+	if !ok || target.typ == cty.NilType {
+		return unavailable
+	}
+
+	_, valid := target.convert(value)
+	if !valid {
 		return evaluationError
 	}
 

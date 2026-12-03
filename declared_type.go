@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
@@ -70,6 +69,8 @@ func (r *declaredTypeRule) Check(runner tflint.Runner) error {
 	if err != nil {
 		return err
 	}
+
+	checkInlineConversions(groups, scope, issues.report)
 
 	return issues.emit("The declared object type", func(message string, at hcl.Range) error {
 		return runner.EmitIssue(r, message, at)
@@ -358,27 +359,4 @@ func blockAttributes(block *hcl.Block, names ...string) hcl.Attributes {
 	content, _, _ := block.Body.PartialContent(schema)
 
 	return content.Attributes
-}
-
-func moduleBlockGroups(files map[string]*hcl.File) (map[string]hcl.Blocks, error) {
-	groups := map[string]hcl.Blocks{}
-
-	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
-		{Type: "variable", LabelNames: []string{"name"}},
-		{Type: "output", LabelNames: []string{"name"}},
-		{Type: "module", LabelNames: []string{"name"}},
-	}}
-	for _, name := range moduleFileOrder(files) {
-		content, _, diags := files[name].Body.PartialContent(schema)
-		if diags.HasErrors() {
-			return nil, fmt.Errorf("reading blocks in %s: %w", name, diags)
-		}
-
-		for _, block := range content.Blocks {
-			key := strings.Join(append([]string{block.Type}, block.Labels...), "\x00")
-			groups[key] = append(groups[key], block)
-		}
-	}
-
-	return groups, nil
 }
