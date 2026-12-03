@@ -175,6 +175,8 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 		return reader.alternative(part.Source).traverse(part.Traversal)
 	case *hclsyntax.IndexExpr:
 		return reader.indexAlternatives(part)
+	case *hclsyntax.ForExpr:
+		return reader.forAlternatives(part)
 	}
 
 	pairs, diags := hcl.ExprMap(expr)
@@ -183,7 +185,7 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 		guaranteed := true
 
 		for _, pair := range pairs {
-			name, ok := literalKey(pair.Key)
+			name, ok := reader.objectKey(pair.Key)
 			if !ok {
 				return singleResult(cty.DynamicVal, false)
 			}
@@ -218,7 +220,7 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 		return singleResult(cty.TupleVal(elements), guaranteed)
 	}
 
-	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok && !call.ExpandFinal {
+	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
 		return reader.functionAlternatives(call)
 	}
 
@@ -245,27 +247,18 @@ func (reader expressionReader) indexAlternatives(expr *hclsyntax.IndexExpr) alte
 }
 
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
-	switch strings.TrimPrefix(call.Name, "core::") {
+	name := strings.TrimPrefix(call.Name, "core::")
+	if name == "merge" {
+		return reader.mergeAlternatives(call)
+	}
+
+	if call.ExpandFinal {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	switch name {
 	case "try":
 		return reader.tryResults(call)
-	case "merge":
-		args := make([]cty.Value, len(call.Args))
-		guaranteed := true
-
-		for i, arg := range call.Args {
-			input := reader.alternative(arg)
-			if len(input.values) == 0 {
-				return input
-			}
-
-			args[i] = input.value()
-			guaranteed = guaranteed && input.guaranteed && args[i].IsKnown() && !args[i].IsMarked()
-		}
-
-		value, err := stdlib.MergeFunc.Call(args)
-		if err == nil {
-			return singleResult(value, guaranteed)
-		}
 	case "sensitive":
 		if len(call.Args) == 1 {
 			// Marking a successful argument cannot fail. Its contents stay opaque.
@@ -285,6 +278,43 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	return singleResult(cty.DynamicVal, false)
+}
+
+func (reader expressionReader) mergeAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	args := make([]cty.Value, 0, len(call.Args))
+	guaranteed := true
+
+	for i, arg := range call.Args {
+		input := reader.alternative(arg)
+		if len(input.values) == 0 {
+			return input
+		}
+
+		value := input.value()
+		guaranteed = guaranteed && input.guaranteed
+
+		if call.ExpandFinal && i == len(call.Args)-1 {
+			typ := value.Type()
+			if !knownCollection(value) || typ.IsMapType() || typ.IsObjectType() || typ.IsSetType() && !value.IsWhollyKnown() {
+				return singleResult(cty.DynamicVal, false)
+			}
+
+			args = append(args, value.AsValueSlice()...)
+		} else {
+			args = append(args, value)
+		}
+	}
+
+	for _, arg := range args {
+		guaranteed = guaranteed && arg.IsKnown() && !arg.IsMarked()
+	}
+
+	value, err := stdlib.MergeFunc.Call(args)
+	if err != nil {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	return singleResult(value, guaranteed)
 }
 
 func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraversalExpr) alternativeResults {

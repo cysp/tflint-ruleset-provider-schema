@@ -93,12 +93,6 @@ func collectionValue(value, key cty.Value) cty.Value {
 	return child
 }
 
-type iterationBindings struct{ hclsyntax.Expression }
-
-func (*iterationBindings) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostics) {
-	return cty.ObjectVal(ctx.Variables), nil
-}
-
 // Recover authored positions and public fields when a sibling is protected
 // or deferred until apply. A splat can also iterate a single non-null object.
 func (reader expressionReader) iterationInput(expr hcl.Expression) cty.Value {
@@ -111,21 +105,91 @@ func (reader expressionReader) iterationInput(expr hcl.Expression) cty.Value {
 
 func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr) cty.Value {
 	input := reader.iterationInput(expr.CollExpr)
+
+	control := func(part hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
+		value, ok := reader.inIteration(expr, bindings).selectorValue(part)
+		if !ok {
+			return cty.DynamicVal
+		}
+
+		return value
+	}
+
+	return evaluateIterations(expr, input, control, func(_ hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
+		return cty.ObjectVal(bindings)
+	})
+}
+
+// Rebuild the collection before selecting a try arm. HCL decides which
+// iterations survive, how keys convert to strings, and how groups are formed.
+func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternativeResults {
+	input := reader.alternative(loop.CollExpr)
+	if len(input.values) == 0 {
+		return input
+	}
+
+	operand := func(part hclsyntax.Expression, bindings map[string]cty.Value) alternativeResults {
+		ref, diags := hcl.AbsTraversalForExpr(part)
+		if !diags.HasErrors() {
+			if value, bound := bindings[ref.RootName()]; bound {
+				return singleResult(value, true).traverse(ref[1:])
+			}
+		}
+
+		return reader.inIteration(loop, bindings).alternative(part)
+	}
+
+	control := func(part hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
+		result := operand(part, bindings)
+		if !result.guaranteed || result.value().IsMarked() {
+			return cty.DynamicVal
+		}
+
+		return result.value()
+	}
+
+	guaranteed := input.guaranteed
+	value := evaluateIterations(loop, input.value(), control, func(part hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
+		result := operand(part, bindings)
+		guaranteed = guaranteed && result.guaranteed
+
+		return result.value()
+	})
+
+	if !knownCollection(value) {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	return singleResult(value, guaranteed)
+}
+
+type iterationEvaluator func(hclsyntax.Expression, map[string]cty.Value) cty.Value
+
+type iterationExpression struct {
+	hclsyntax.Expression
+
+	evaluate iterationEvaluator
+}
+
+func (expr *iterationExpression) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostics) {
+	return expr.evaluate(expr.Expression, ctx.Variables), nil
+}
+
+func evaluateIterations(expr *hclsyntax.ForExpr, input cty.Value, control, body iterationEvaluator) cty.Value {
 	if !knownCollection(input) {
 		return cty.NilVal
 	}
 
 	projected := *expr
-
 	projected.CollExpr = &hclsyntax.LiteralValueExpr{Val: input}
+	projected.ValExpr = &iterationExpression{expr.ValExpr, body}
 
-	projected.ValExpr = &iterationBindings{expr.ValExpr}
 	if expr.CondExpr != nil {
-		projected.CondExpr = &iterationControl{expr.CondExpr, reader, expr}
+		projected.CondExpr = &iterationExpression{expr.CondExpr, control}
 	}
 
 	if expr.KeyExpr != nil {
-		projected.KeyExpr = &iterationControl{expr.KeyExpr, reader, expr}
+		projected.KeyExpr = &iterationExpression{expr.KeyExpr, control}
 	}
 
 	value, diags := projected.Value(&hcl.EvalContext{})
@@ -134,24 +198,6 @@ func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr) cty.Va
 	}
 
 	return value
-}
-
-type iterationControl struct {
-	hclsyntax.Expression
-
-	reader expressionReader
-	loop   *hclsyntax.ForExpr
-}
-
-func (control *iterationControl) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostics) {
-	scope := control.reader.inIteration(control.loop, ctx.Variables)
-
-	value, ok := scope.selectorValue(control.Expression)
-	if !ok {
-		value = cty.DynamicVal
-	}
-
-	return value, nil
 }
 
 func (reader expressionReader) inIteration(loop *hclsyntax.ForExpr, variables map[string]cty.Value) expressionReader {
