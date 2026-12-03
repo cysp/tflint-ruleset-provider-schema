@@ -203,6 +203,11 @@ It follows object elements inside lists, sets, tuples and maps. A map accepts
 arbitrary keys, and an absent optional attribute takes its declared default.
 A surplus key can produce a warning even when there is no close spelling.
 
+For an explicit `convert` on the right of `&&` or `||`, the rule skips the
+call when a public left operand already decides the result, as in
+`false && ...` or `true || ...`. It checks conversions in the guard itself.
+An unknown or protected guard leaves the right operand eligible for a finding.
+
 In a Terraform JSON string, TFLint 0.66 can evaluate the whole expression.
 For an embedded `convert(var.options, ...)`, the plugin may have no separate
 value for `var.options` before conversion and can miss a surplus key. A
