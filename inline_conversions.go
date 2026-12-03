@@ -398,6 +398,11 @@ func (walk *conversionWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 			target.checkDefaults(constantReader(walk.reader.files), sink)
 			target.check(walk.reader, sourceExpr{expr: expr.Args[0], use: walk.use}, sink)
 		}
+	case *hclsyntax.BinaryOpExpr:
+		if walk.reader.shortCircuits(expr) {
+			walk.skip = expr
+			walk.reader.inspectInline(expr.LHS, walk.use, walk.report)
+		}
 	case *hclsyntax.ConditionalExpr:
 		walk.skip = expr
 		walk.reader.inspectInline(expr.Condition, walk.use, walk.report)
@@ -428,7 +433,7 @@ func (walk *conversionWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 func (walk *conversionWalker) Exit(node hclsyntax.Node) hcl.Diagnostics {
 	// ChildScope contains a map and cannot be compared as an interface.
 	switch node.(type) {
-	case *hclsyntax.ConditionalExpr, *hclsyntax.ForExpr, *hclsyntax.FunctionCallExpr, *hclsyntax.SplatExpr:
+	case *hclsyntax.BinaryOpExpr, *hclsyntax.ConditionalExpr, *hclsyntax.ForExpr, *hclsyntax.FunctionCallExpr, *hclsyntax.SplatExpr:
 		if node == walk.skip {
 			walk.skip = nil
 		}
@@ -454,6 +459,18 @@ func splatHasElement(value cty.Value) bool {
 	}
 
 	return typ != cty.DynamicPseudoType
+}
+
+// The left operand is always a guard. Only a known public controlling value
+// can make a conversion in the right operand irrelevant to the result.
+func (reader expressionReader) shortCircuits(expr *hclsyntax.BinaryOpExpr) bool {
+	if expr.Op != hclsyntax.OpLogicalAnd && expr.Op != hclsyntax.OpLogicalOr {
+		return false
+	}
+
+	left, known := reader.publicBool(expr.LHS)
+
+	return known && left == (expr.Op == hclsyntax.OpLogicalOr)
 }
 
 func (reader expressionReader) publicBool(expr hcl.Expression) (bool, bool) {
