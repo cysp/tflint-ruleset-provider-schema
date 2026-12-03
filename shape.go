@@ -18,11 +18,11 @@ import (
 type sourceExpr struct {
 	expr  hcl.Expression
 	use   *hcl.Range
-	bound cty.Value         // expanded argument value, before provider conversion
+	bound cty.Value         // value bound to this expression before the checked conversion
 	scope *expressionReader // lexical bindings of an authored comprehension body
 }
 
-// Read one level at a time. The provider schema determines which children matter.
+// Read one level at a time. The target type determines which children matter.
 type shape struct {
 	items           []objectItem
 	elements        []sourceExpr
@@ -75,13 +75,14 @@ func (s shape) child(source sourceExpr) sourceExpr {
 }
 
 type expressionReader struct {
-	eval       func(hcl.Expression) (cty.Value, bool)
-	moduleEval func(hcl.Expression) (cty.Value, bool)
-	files      map[string]*hcl.File
-	locals     hcl.Attributes
-	resolved   map[string]shape
-	active     map[hcl.Expression]bool
-	template   *jsonTemplate
+	requireValueEvidence bool
+	eval                 func(hcl.Expression) (cty.Value, bool)
+	moduleEval           func(hcl.Expression) (cty.Value, bool)
+	files                map[string]*hcl.File
+	locals               hcl.Attributes
+	resolved             map[string]shape
+	active               map[hcl.Expression]bool
+	template             *jsonTemplate
 }
 
 func (source sourceExpr) reader(fallback expressionReader) expressionReader {
@@ -130,6 +131,10 @@ func (reader expressionReader) inspectBound(expr hcl.Expression, value cty.Value
 
 	if group, ok := expr.(*generatedGroup); ok {
 		return shape{elements: group.elements}
+	}
+
+	if converted, ok := expr.(*convertedDefault); ok {
+		return converted.authored
 	}
 
 	expr = unwrapValue(expr)

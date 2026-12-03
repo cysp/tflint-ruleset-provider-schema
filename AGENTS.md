@@ -1,5 +1,5 @@
 # Repository guidance
 
-- For rule changes, use the installed provider schema to establish the target type. Follow the [rule scope](README.md#rule-scope) for evidence of a discarded key and its diagnostic location. Keep provider examples in fixtures.
+- For managed resource conversions, use the installed provider schema to establish the target type. Follow the [rule scope](README.md#rule-scope) for evidence of a discarded key and its diagnostic location. Keep provider examples in fixtures. For [Terraform type conversions](README.md#terraform-type-conversions), use the type declared in configuration.
 - When a change affects what users see, exercise it through the TFLint executable. For conversion behavior, compare the finding with a Terraform plan from an isolated root using a pinned released provider and placeholder values. Check the corrected input and intentional wider-object projections. [Test commands](DEVELOPMENT.md#test)
 - When changing packaging, preserve the plugin name, archive names, executable names and attested checksum manifest used by pinned TFLint installations. Test a snapshot through TFLint discovery. Pin external GitHub Actions to full commit SHAs. [Release instructions](DEVELOPMENT.md#release)

@@ -7,7 +7,6 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/function"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
@@ -57,7 +56,7 @@ func TestProtectedAlternatives(t *testing.T) {
 
 				var got []string
 
-				reader.checkObject(sourceExpr{expr: expr, bound: selected}, map[string]*tfjson.SchemaAttribute{}, func(key, _ string, span hcl.Range) {
+				reader.checkType(sourceExpr{expr: expr, bound: selected}, cty.EmptyObject, func(key, _ string, span hcl.Range) {
 					got = append(got, key)
 					if span != expr.Range() {
 						t.Errorf("input %s reported %s at %s, want %s", input, key, span, expr.Range())

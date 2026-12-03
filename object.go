@@ -7,6 +7,7 @@ import (
 	"github.com/agext/levenshtein"
 	"github.com/hashicorp/hcl/v2"
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/zclconf/go-cty/cty"
 )
 
 type reportIssue func(key, suggestion string, at hcl.Range)
@@ -29,9 +30,9 @@ func (issues discardedAttributes) report(key, suggestion string, at hcl.Range) {
 	issues[finding] = suggestion
 }
 
-func (issues discardedAttributes) emit(report func(string, hcl.Range) error) error {
+func (issues discardedAttributes) emit(subject string, report func(string, hcl.Range) error) error {
 	for key, suggestion := range issues {
-		message := fmt.Sprintf("The provider's object type has no attribute %q.", key.name)
+		message := fmt.Sprintf("%s has no attribute %q.", subject, key.name)
 		if suggestion != "" {
 			message += fmt.Sprintf(" Did you mean %q?", suggestion)
 		}
@@ -48,39 +49,35 @@ func (issues discardedAttributes) emit(report func(string, hcl.Range) error) err
 func (reader expressionReader) checkAttribute(expr sourceExpr, attr *tfjson.SchemaAttribute, report reportIssue) {
 	if nested := attr.AttributeNestedType; nested != nil {
 		reader.visitValues(expr, nested.NestingMode, func(value sourceExpr) {
-			reader.checkObject(value, nested.Attributes, report)
+			checkObject(reader.read(value), nested.Attributes, writableAttribute, reader.checkAttribute, report)
 		})
 
 		return
 	}
 
-	want := attr.AttributeType
+	reader.checkType(expr, attr.AttributeType, report)
+}
+
+func (reader expressionReader) checkType(expr sourceExpr, want cty.Type, report reportIssue) {
 	switch {
 	case want.IsObjectType():
-		fields := make(map[string]*tfjson.SchemaAttribute)
-		for name, ty := range want.AttributeTypes() {
-			fields[name] = &tfjson.SchemaAttribute{AttributeType: ty}
-		}
-
-		reader.checkObject(expr, fields, report)
+		checkObject(reader.read(expr), want.AttributeTypes(), func(cty.Type) bool { return true }, reader.checkType, report)
 	case want.IsCollectionType():
 		mode := tfjson.SchemaNestingModeList
 		if want.IsMapType() {
 			mode = tfjson.SchemaNestingModeMap
 		}
 
-		element := &tfjson.SchemaAttribute{AttributeType: want.ElementType()}
+		element := want.ElementType()
 
 		reader.visitValues(expr, mode, func(value sourceExpr) {
-			reader.checkAttribute(value, element, report)
+			reader.checkType(value, element, report)
 		})
 	case want.IsTupleType():
 		items := reader.read(expr)
 		if len(items.elements) == want.Length() {
 			for i, item := range items.indexedElements {
-				elem := &tfjson.SchemaAttribute{AttributeType: want.TupleElementType(i)}
-
-				reader.checkAttribute(item, elem, report)
+				reader.checkType(item, want.TupleElementType(i), report)
 			}
 		}
 	}
@@ -109,12 +106,14 @@ func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNe
 	}
 }
 
-func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*tfjson.SchemaAttribute, report reportIssue) {
-	obj := reader.read(expr)
+func writableAttribute(attr *tfjson.SchemaAttribute) bool {
+	return attr.Required || attr.Optional || !attr.Computed
+}
 
+func checkObject[T any](obj shape, fields map[string]T, writable func(T) bool, check func(sourceExpr, T, reportIssue), report reportIssue) {
 	var suggestions map[string]string
 	if obj.complete {
-		suggestions = objectSuggestions(fields, obj.present)
+		suggestions = objectSuggestions(fields, obj.present, writable)
 	}
 
 	for item := range obj.members {
@@ -124,7 +123,7 @@ func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*t
 
 		if field, ok := fields[item.name]; ok {
 			if item.value.expr != nil {
-				reader.checkAttribute(item.value, field, report)
+				check(item.value, field, report)
 			}
 
 			continue
@@ -134,7 +133,7 @@ func (reader expressionReader) checkObject(expr sourceExpr, fields map[string]*t
 	}
 }
 
-func objectSuggestions(fields map[string]*tfjson.SchemaAttribute, present map[string]bool) map[string]string {
+func objectSuggestions[T any](fields map[string]T, present map[string]bool, writable func(T) bool) map[string]string {
 	keysByReplacement := make(map[string][]string)
 
 	for key := range present {
@@ -142,7 +141,7 @@ func objectSuggestions(fields map[string]*tfjson.SchemaAttribute, present map[st
 			continue
 		}
 
-		if replacement := suggestion(key, fields, present); replacement != "" {
+		if replacement := suggestion(key, fields, present, writable); replacement != "" {
 			keysByReplacement[replacement] = append(keysByReplacement[replacement], key)
 		}
 	}
@@ -158,7 +157,7 @@ func objectSuggestions(fields map[string]*tfjson.SchemaAttribute, present map[st
 	return suggestions
 }
 
-func suggestion(key string, fields map[string]*tfjson.SchemaAttribute, present map[string]bool) string {
+func suggestion[T any](key string, fields map[string]T, present map[string]bool, writable func(T) bool) string {
 	// Two edits allow a transposition. Be more conservative for short names.
 	const (
 		maxDistance  = 2
@@ -182,7 +181,7 @@ func suggestion(key string, fields map[string]*tfjson.SchemaAttribute, present m
 			eligible = 0
 		}
 
-		if present[field] || attr.Computed && !attr.Optional && !attr.Required {
+		if present[field] || !writable(attr) {
 			continue
 		}
 

@@ -32,6 +32,9 @@ func TestPlugin(t *testing.T) {
 	t.Setenv("TFLINT_PLUGIN_DIR", bin)
 	t.Setenv("TF_DATA_DIR", ".terraform")
 
+	t.Run("typed conversions", testConversions)
+	t.Run("staged defaults", testStagedDefaults)
+	t.Run("conversion failures", testConversionFailures)
 	t.Run("provider iterator values", testProviderIteratorValues)
 	t.Run("module", testModule)
 	t.Run("uninitialized", testUninitialized)
@@ -76,6 +79,7 @@ func testModule(t *testing.T) {
 		{"module/expressions.tf:177,13-36", `"public_extra".`},
 		{"module/expressions.tf:195,16-39", `"copy_0".`},
 		{"module/expressions.tf:195,16-39", `"copy_1".`},
+		{"module/expressions.tf:204,14-106", `"common_extra".`},
 		{"module/json.tf.json:21,20-106", `"json_extra".`},
 		{"module/json.tf.json:24,21-131", `"shared".`},
 		{"module/json.tf.json:6,11-26", `"surplus".`},
@@ -502,6 +506,11 @@ type finding struct{ span, suffix string }
 
 func checkLint(t *testing.T, root string, want []finding) {
 	t.Helper()
+	checkFindings(t, root, "provider_schema_discarded_object_attribute", "error", "The provider's object type", want)
+}
+
+func checkFindings(t *testing.T, root, rule, severity, subject string, want []finding) {
+	t.Helper()
 
 	code := 0
 	if len(want) > 0 {
@@ -516,14 +525,14 @@ func checkLint(t *testing.T, root string, want []finding) {
 	remaining := slices.Clone(want)
 
 	for _, issue := range report.Issues {
-		if issue.Rule.Name != "provider_schema_discarded_object_attribute" || issue.Rule.Severity != "error" {
+		if issue.Rule.Name != rule || issue.Rule.Severity != severity {
 			t.Errorf("unexpected rule: %+v", issue.Rule)
 		}
 
 		span := filepath.ToSlash(issue.Range.String())
 
 		index := slices.IndexFunc(remaining, func(expected finding) bool {
-			return span == expected.span && issue.Message == "The provider's object type has no attribute "+expected.suffix
+			return span == expected.span && issue.Message == subject+" has no attribute "+expected.suffix
 		})
 		if index == -1 {
 			t.Errorf("unexpected issue %s: %s", span, issue.Message)

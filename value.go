@@ -13,6 +13,16 @@ import (
 // Its range is the consumer's and must not be sent to TFLint for reevaluation.
 type evaluatedExpr struct{ hcl.Expression }
 
+// A selected child retains its pre-conversion value even when the host cannot
+// evaluate its source separately in the enclosing iterator's scope.
+func (source sourceExpr) value(reader expressionReader) (cty.Value, bool) {
+	if source.bound != cty.NilVal {
+		return source.bound, true
+	}
+
+	return source.reader(reader).value(source.expr)
+}
+
 func (reader expressionReader) value(expr hcl.Expression) (cty.Value, bool) {
 	switch literal := expr.(type) {
 	case evaluatedExpr, *possibleValues, *generatedGroup:
@@ -30,8 +40,8 @@ func (reader expressionReader) value(expr hcl.Expression) (cty.Value, bool) {
 	return reader.eval(expr)
 }
 
-// Supplement source evidence with the value before provider conversion. Asking
-// TFLint for the provider's target type would itself discard the surplus keys.
+// Supplement source evidence with the value before conversion. Asking TFLint
+// to apply the target type here would already discard surplus keys.
 func (reader expressionReader) withEvaluation(expr hcl.Expression, authored shape) shape {
 	if authored.restricted || authored.complete || authored.elements != nil {
 		return authored

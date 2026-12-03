@@ -11,6 +11,6 @@ func main() {
 	plugin.Serve(&plugin.ServeOpts{RuleSet: &tflint.BuiltinRuleSet{
 		Name:    "provider-schema",
 		Version: version,
-		Rules:   []tflint.Rule{&discardedAttributeRule{}},
+		Rules:   []tflint.Rule{&discardedAttributeRule{}, &declaredTypeRule{}},
 	}})
 }

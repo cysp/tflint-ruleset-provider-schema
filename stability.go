@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	hcljson "github.com/hashicorp/hcl/v2/json"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // TFLint can return a fresh sample of uuid, timestamp or bcrypt on each
@@ -85,4 +86,18 @@ func (reader expressionReader) anyJSONChild(expr hcl.Expression, match func(hcl.
 	elems, _ := hcl.ExprList(expr)
 
 	return slices.ContainsFunc(elems, match)
+}
+
+// A compound that depends on a deferred call has not been evaluated. Direct
+// uuid() and timestamp() calls do supply a string before its contents are known.
+func deferredInput(expr hcl.Expression) (cty.Value, bool) {
+	call, ok := unwrapValue(expr).(*hclsyntax.FunctionCallExpr)
+	if ok && len(call.Args) == 0 && !call.ExpandFinal {
+		switch strings.TrimPrefix(call.Name, "core::") {
+		case "uuid", "timestamp":
+			return cty.UnknownVal(cty.String).RefineNotNull(), true
+		}
+	}
+
+	return cty.NilVal, false
 }

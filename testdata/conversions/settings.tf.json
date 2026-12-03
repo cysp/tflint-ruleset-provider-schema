@@ -1,0 +1,8 @@
+{
+  "variable": {
+    "json_literal": {
+      "type": "object({ omitted = optional(bool, false) })",
+      "default": { "ommitted": true }
+    }
+  }
+}
