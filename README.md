@@ -165,7 +165,7 @@ conversion at the module call itself.
 
 Enable `provider_schema_discarded_typed_object_attribute` to warn when Terraform
 converts a wider object to an object type declared in configuration. The
-variable or output supplies the target type, so this rule can run
+variable, output or expression supplies the target type, so this rule can run
 in a root with no installed providers. Its separate warning lets teams decide
 whether to flag deliberate projections at module interfaces independently of
 errors at provider arguments. With a local build of this plugin, add the
@@ -193,10 +193,23 @@ variable "gallery_options" {
 ```
 
 The rule checks variable defaults, defaults inside `optional(type, default)`,
-module call arguments and typed outputs.
+module call arguments, typed outputs and explicit `convert(value, type)` calls.
 It follows object elements inside lists, sets, tuples and maps. A map accepts
 arbitrary keys, and an absent optional attribute takes its declared default.
 A surplus key can produce a warning even when there is no close spelling.
+
+In a Terraform JSON string, TFLint 0.66 can evaluate the whole expression.
+For an embedded `convert(var.options, ...)`, the plugin may have no separate
+value for `var.options` before conversion and can miss a surplus key. A
+literal object or a local with an independently evaluable definition can
+still supply the key. The warning covers the enclosing JSON string.
+
+A similar limit applies inside repeated resources. For example, in
+`convert(jsondecode(each.value), ...)` the host can supply the converted
+resource argument while the decoded object and its original keys remain
+unavailable. In a `try` expression, the rule follows a fallback when it can
+establish that the preceding argument failed. If TFLint cannot evaluate an
+operation and the cause is unknown, the fallback may go unchecked.
 
 Some functions, such as `uuid()`, produce their value at apply time. A
 literal key beside `uuid()` can still be checked. When an operand combines

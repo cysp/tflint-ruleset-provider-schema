@@ -25,15 +25,20 @@ func testConversions(t *testing.T) {
 		"conversions/callers.tf:14,14-24",
 		"conversions/callers.tf:20,24-34",
 		"conversions/inputs.auto.tfvars.json:1,28-38",
+		"conversions/imports.tf:8,22-32",
 		"conversions/main.tf:3,15-23",
 		"conversions/main.tf:8,81-89",
-		"conversions/main.tf:35,14-24",
-		"conversions/main.tf:46,14-22",
+		"conversions/main.tf:30,52-58",
+		"conversions/main.tf:36,14-24",
+		"conversions/main.tf:47,14-22",
+		"conversions/main.tf:51,27-35",
 		"conversions/overrides.tf:3,15-23",
 		"conversions/overrides.tf:21,72-80",
 		"conversions/repetition.tf:4,15-23",
 		"conversions/override.tf:19,15-23",
 		"conversions/settings.tf.json:5,20-30",
+		"conversions/settings.tf.json:17,16-102",
+		"conversions/settings.tf.json:20,16-101",
 		"conversions/staging.tfvars:1,24-32",
 		"conversions/terraform.tfvars:1,24-32",
 	}
@@ -45,7 +50,7 @@ func testConversions(t *testing.T) {
 
 	for _, corrected := range []bool{false, true} {
 		if corrected {
-			for _, file := range []string{"main.tf", "callers.tf", "overrides.tf", "override.tf", "repetition.tf", "settings.tf.json", "inputs.auto.tfvars.json", "terraform.tfvars", "staging.tfvars"} {
+			for _, file := range []string{"main.tf", "callers.tf", "imports.tf", "overrides.tf", "override.tf", "repetition.tf", "settings.tf.json", "inputs.auto.tfvars.json", "terraform.tfvars", "staging.tfvars"} {
 				path := filepath.Join(root, file)
 				write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), galleryTypo, "omitted")))
 			}
@@ -56,10 +61,13 @@ func testConversions(t *testing.T) {
 		checkConversionLint(t, root, want)
 		plan := terraformPlan(t, root)
 		checkOutput(t, plan, "results", map[string]any{
-			"variable": corrected, "optional": corrected, "assigned": corrected, "child": corrected,
+			"variable": corrected, "optional": corrected, "assigned": corrected, "child": corrected, "loop": corrected,
 			"map_key": true, "missing": false,
 		})
 		checkOutput(t, plan, "typed", []any{map[string]any{"omitted": corrected}})
+		checkOutput(t, plan, "inline", corrected)
+		checkOutput(t, plan, "json_expression", corrected)
+		checkOutput(t, plan, "json_reference", corrected)
 		checkOutput(t, plan, "widened", map[string]any{"omitted": corrected})
 		checkOutput(t, plan, "widened_nested", corrected)
 		checkOutput(t, plan, "overridden", false)
@@ -67,6 +75,12 @@ func testConversions(t *testing.T) {
 		instances := []any{corrected, true}
 		checkOutput(t, plan, "callers", []any{instances, instances, instances})
 	}
+
+	t.Run("JSON local reads the supplied input", func(t *testing.T) {
+		t.Setenv("TF_VAR_json_options", `{"`+galleryTypo+`":true}`)
+		checkConversionLint(t, root, []string{"conversions/settings.tf.json:20,16-101"})
+		checkOutput(t, terraformPlan(t, root), "json_reference", false)
+	})
 
 	// The projection is reportable without a spelling hint when the caller
 	// removes its local suppression.
@@ -147,6 +161,28 @@ output "omitted" { value = module.installed.omitted }
 	write(t, path, []byte(strings.ReplaceAll(source, galleryTypo, "omitted")))
 	checkConversionLint(t, caller, nil)
 	checkOutput(t, terraformPlan(t, caller), "omitted", true)
+}
+
+func testEscapedConversion(t *testing.T) {
+	t.Helper()
+	root := fixture(t, filepath.Join("conversions", "escape"))
+	enableConversions(t, root, "")
+	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
+
+	for _, variant := range []struct{ file, source string }{
+		{"override.tf", "resource \"terraform_data\" \"escaped\" {\n  _ { triggers_replace = \"test\" }\n}"},
+		{"override.tf.json", `{"resource":{"terraform_data":{"escaped":{"_":{"triggers_replace":"test"}}}}}`},
+	} {
+		path := filepath.Join(root, variant.file)
+		write(t, path, []byte(variant.source))
+		checkOutput(t, terraformPlan(t, root), "instances", map[string]any{"first": true, "second": false})
+		checkConversionLint(t, root, []string{"escape/main.tf:4,21-31"})
+
+		err := os.Remove(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func testModuleSourceSpellings(t *testing.T) {

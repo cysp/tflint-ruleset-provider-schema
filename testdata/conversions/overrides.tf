@@ -9,7 +9,7 @@ variable "replaced" {
 }
 
 output "overridden" {
-  value = false
+  value = convert({ unused_output = true }, object({}))
 }
 
 output "widened" {

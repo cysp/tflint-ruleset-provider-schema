@@ -3,6 +3,21 @@
     "json_literal": {
       "type": "object({ omitted = optional(bool, false) })",
       "default": { "ommitted": true }
+    },
+    "json_options": {
+      "type": "map(bool)",
+      "default": { "ommitted": true }
+    }
+  },
+  "locals": {
+    "json_options": "${var.json_options}"
+  },
+  "output": {
+    "json_expression": {
+      "value": "${convert({ ommitted = true }, object({ omitted = optional(bool, false) })).omitted}"
+    },
+    "json_reference": {
+      "value": "${convert(local.json_options, object({ omitted = optional(bool, false) })).omitted}"
     }
   }
 }
