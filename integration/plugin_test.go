@@ -34,6 +34,8 @@ func TestPlugin(t *testing.T) {
 
 	t.Run("typed conversions", testConversions)
 	t.Run("staged defaults", testStagedDefaults)
+	t.Run("installed module conversion", testInstalledInput)
+	t.Run("module source spellings", testModuleSourceSpellings)
 	t.Run("conversion failures", testConversionFailures)
 	t.Run("provider iterator values", testProviderIteratorValues)
 	t.Run("module", testModule)

@@ -39,6 +39,19 @@ func (r repetition) effective() repetition {
 	return r
 }
 
+func repetitionFrom(attrs hcl.Attributes) repetition {
+	var repeat repetition
+	if attr := attrs["count"]; attr != nil {
+		repeat.count = attr.Expr
+	}
+
+	if attr := attrs["for_each"]; attr != nil {
+		repeat.forEach = attr.Expr
+	}
+
+	return repeat
+}
+
 type (
 	resourceName   struct{ typ, name string }
 	resourceConfig struct {

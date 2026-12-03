@@ -155,7 +155,10 @@ func (parent expandedBody) count(block *hcl.Block) int {
 }
 
 func (parent expandedBody) attribute(attr *hcl.Attribute) cty.Value {
-	body := parent(bindingRequest{attr: attr.Name}, attr.Range.Filename)
+	return attributeValue(parent(bindingRequest{attr: attr.Name}, attr.Range.Filename), attr)
+}
+
+func attributeValue(body *hclext.BodyContent, attr *hcl.Attribute) cty.Value {
 	if body != nil {
 		if candidate := body.Attributes[attr.Name]; candidate != nil && candidate.Expr.Range() == attr.Expr.Range() {
 			if bound, ok := candidate.Expr.(*hclext.BoundExpr); ok {

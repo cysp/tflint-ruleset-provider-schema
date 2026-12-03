@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,12 +21,18 @@ func testConversions(t *testing.T) {
 	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
 
 	want := []string{
+		"conversions/callers.tf:8,14-24",
+		"conversions/callers.tf:14,14-24",
+		"conversions/callers.tf:20,24-34",
 		"conversions/inputs.auto.tfvars.json:1,28-38",
 		"conversions/main.tf:3,15-23",
 		"conversions/main.tf:8,81-89",
-		"conversions/main.tf:30,14-22",
+		"conversions/main.tf:35,14-24",
+		"conversions/main.tf:46,14-22",
 		"conversions/overrides.tf:3,15-23",
 		"conversions/overrides.tf:21,72-80",
+		"conversions/repetition.tf:4,15-23",
+		"conversions/override.tf:19,15-23",
 		"conversions/settings.tf.json:5,20-30",
 		"conversions/staging.tfvars:1,24-32",
 		"conversions/terraform.tfvars:1,24-32",
@@ -38,7 +45,7 @@ func testConversions(t *testing.T) {
 
 	for _, corrected := range []bool{false, true} {
 		if corrected {
-			for _, file := range []string{"main.tf", "overrides.tf", "override.tf", "settings.tf.json", "inputs.auto.tfvars.json", "terraform.tfvars", "staging.tfvars"} {
+			for _, file := range []string{"main.tf", "callers.tf", "overrides.tf", "override.tf", "repetition.tf", "settings.tf.json", "inputs.auto.tfvars.json", "terraform.tfvars", "staging.tfvars"} {
 				path := filepath.Join(root, file)
 				write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), galleryTypo, "omitted")))
 			}
@@ -49,14 +56,25 @@ func testConversions(t *testing.T) {
 		checkConversionLint(t, root, want)
 		plan := terraformPlan(t, root)
 		checkOutput(t, plan, "results", map[string]any{
-			"variable": corrected, "optional": corrected, "assigned": corrected,
+			"variable": corrected, "optional": corrected, "assigned": corrected, "child": corrected,
 			"map_key": true, "missing": false,
 		})
 		checkOutput(t, plan, "typed", []any{map[string]any{"omitted": corrected}})
 		checkOutput(t, plan, "widened", map[string]any{"omitted": corrected})
 		checkOutput(t, plan, "widened_nested", corrected)
 		checkOutput(t, plan, "overridden", false)
+		checkOutput(t, plan, "counts", []any{corrected, corrected})
+		instances := []any{corrected, true}
+		checkOutput(t, plan, "callers", []any{instances, instances, instances})
 	}
+
+	// The projection is reportable without a spelling hint when the caller
+	// removes its local suppression.
+	calls := filepath.Join(root, "callers.tf")
+	write(t, calls, []byte(strings.Replace(string(read(t, calls)), "tflint-ignore: ", "intentionally project: ", 1)))
+	checkFindings(t, root, conversionRule, "warning", "The declared object type", []finding{
+		{"conversions/callers.tf:26,15-29", `"tracking_label".`},
+	})
 
 	// An absent explicitly selected file must not pass CI as a clean inspection.
 	err := os.Remove(filepath.Join(root, "staging.tfvars"))
@@ -92,4 +110,94 @@ rule "provider_schema_discarded_typed_object_attribute" {
   `+settings+`
 }
 `)...))
+}
+
+// Exercise an installed module using an offline package source supported by terraform init.
+func testInstalledInput(t *testing.T) {
+	t.Helper()
+	root := fixture(t, "conversions")
+	// Use an isolated caller containing one call to a package outside the root.
+	caller := filepath.Join(filepath.Dir(root), "caller")
+
+	err := os.Mkdir(caller, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, filepath.Join(caller, ".tflint.hcl"), read(t, filepath.Join(root, ".tflint.hcl")))
+	enableConversions(t, caller, "")
+	path := filepath.Join(caller, "main.tf")
+	packageDir := filepath.ToSlash(filepath.Join(root, "child"))
+	packageURL := (&url.URL{Scheme: "file", Path: packageDir}).String()
+	source := `module "installed" {
+  source  = "` + packageURL + `"
+  options = { ` + galleryTypo + ` = true }
+}
+output "omitted" { value = module.installed.omitted }
+`
+	// Absolute paths are also installed packages. Before init the caller
+	// has no installed target against which to check its argument.
+	write(t, path, []byte(strings.Replace(source, packageURL, packageDir, 1)))
+	checkConversionLint(t, caller, nil)
+	run(t, caller, 0, "terraform", "init", "-backend=false", "-input=false")
+	checkConversionLint(t, caller, []string{"caller/main.tf:3,15-23"})
+	write(t, path, []byte(source))
+	checkConversionLint(t, caller, []string{"caller/main.tf:3,15-23"})
+	checkOutput(t, terraformPlan(t, caller), "omitted", false)
+	write(t, path, []byte(strings.ReplaceAll(source, galleryTypo, "omitted")))
+	checkConversionLint(t, caller, nil)
+	checkOutput(t, terraformPlan(t, caller), "omitted", true)
+}
+
+func testModuleSourceSpellings(t *testing.T) {
+	t.Helper()
+	root := fixture(t, "conversions")
+	// Install the same package using two Terraform source notations. Git
+	// resolves the test repository locally and permits only the file protocol.
+	sourceDir := filepath.Join(root, "child")
+	run(t, sourceDir, 0, "git", "init", "--initial-branch=main")
+	run(t, sourceDir, 0, "git", "add", "main.tf")
+	run(t, sourceDir, 0, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+(&url.URL{Scheme: "file", Path: filepath.ToSlash(sourceDir)}).String()+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/ruleset-fixture/example.git")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+
+	caller := filepath.Join(filepath.Dir(root), "caller")
+
+	err := os.Mkdir(caller, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, filepath.Join(caller, ".tflint.hcl"), read(t, filepath.Join(root, ".tflint.hcl")))
+	enableConversions(t, caller, "")
+	path := filepath.Join(caller, "main.tf")
+
+	const short = "github.com/ruleset-fixture/example?ref=main"
+
+	source := `module "short" {
+  source  = "` + short + `"
+  options = { ` + galleryTypo + ` = true }
+}
+module "canonical" {
+  source  = "git::https://github.com/ruleset-fixture/example.git?ref=main"
+  options = { ` + galleryTypo + ` = true }
+}
+module "relative" {
+  source  = "..\\conversions\\child"
+  options = { ` + galleryTypo + ` = true }
+}
+output "flags" { value = [module.short.omitted, module.canonical.omitted, module.relative.omitted] }
+`
+	write(t, path, []byte(source))
+	run(t, caller, 0, "terraform", "init", "-backend=false", "-input=false")
+	checkOutput(t, terraformPlan(t, caller), "flags", []any{false, false, false})
+	checkConversionLint(t, caller, []string{"caller/main.tf:3,15-23", "caller/main.tf:7,15-23", "caller/main.tf:11,15-23"})
+	write(t, path, []byte(strings.ReplaceAll(source, galleryTypo, "omitted")))
+	checkConversionLint(t, caller, nil)
+	checkOutput(t, terraformPlan(t, caller), "flags", []any{true, true, true})
+	// Keep the first installation on disk while changing its requested ref.
+	write(t, path, []byte(strings.Replace(source, short, strings.Replace(short, "ref=main", "ref=changed", 1), 1)))
+	checkConversionLint(t, caller, []string{"caller/main.tf:7,15-23", "caller/main.tf:11,15-23"})
 }
