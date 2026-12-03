@@ -81,6 +81,14 @@ A later assignment or `merge` argument can replace an entire nested value.
 The same precedence applies when a list or tuple supplies the final arguments
 to `merge` through `...`.
 
+For list and set conversions, both rules can check a row that is present
+even when its index depends on an unknown input. This includes a surviving
+iteration of a filtered tuple and a tuple passed to `concat` beside a list
+of unknown length. Lists of the same known type also preserve their elements.
+When `concat` could coerce the elements first, the rules need the resulting
+value. Correcting a discarded key can change the number of distinct elements
+in a Terraform set. [List and set fixture](testdata/contentful/required_elements/main.tf)
+
 For a comprehension, the rule checks the body of each element it can establish
 survives the filter. It follows nested `merge` calls in that body. If only
 TFLint can evaluate the filter, the result can establish that an element exists

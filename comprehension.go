@@ -16,7 +16,8 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 		}
 	}
 
-	layout := reader.projectIterations(expr)
+	input := reader.iterationInput(expr.CollExpr)
+	layout := reader.projectIterations(expr, input)
 
 	projected := knownCollection(layout)
 	if !projected {
@@ -28,7 +29,7 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 
 		marked, unavailable := reader.inputProtection(&projection)
 		if !knownCollection(host) || marked || unavailable || reader.protectedLookup(&projection) {
-			return shape{restricted: true}
+			return reader.requiredIterations(expr, input)
 		}
 
 		layout = host
@@ -70,6 +71,30 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 	return result
 }
 
+// A single unresolved filter makes HCL's whole tuple unknown. Publicly true
+// iterations still produce elements, even after an uncertain position.
+func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input cty.Value) shape {
+	result := shape{restricted: true}
+	if loop.KeyExpr != nil || loop.CondExpr == nil || !knownCollection(input) {
+		return result
+	}
+
+	result.elements = []sourceExpr{}
+
+	for key, value := range input.Elements() {
+		scope := reader.iterationScope(loop, key, value)
+		keep, known := scope.publicBool(loop.CondExpr)
+
+		if !known {
+			result.partialElements = true
+		} else if keep {
+			appendElement(&result, sourceExpr{expr: loop.ValExpr, scope: &scope})
+		}
+	}
+
+	return result
+}
+
 type generatedGroup struct {
 	hcl.Expression
 
@@ -103,9 +128,7 @@ func (reader expressionReader) iterationInput(expr hcl.Expression) cty.Value {
 	return reader.alternativeValue(expr)
 }
 
-func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr) cty.Value {
-	input := reader.iterationInput(expr.CollExpr)
-
+func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr, input cty.Value) cty.Value {
 	control := func(part hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
 		value, ok := reader.inIteration(expr, bindings).selectorValue(part)
 		if !ok {
@@ -198,6 +221,15 @@ func evaluateIterations(expr *hclsyntax.ForExpr, input cty.Value, control, body 
 	}
 
 	return value
+}
+
+func (reader expressionReader) iterationScope(loop *hclsyntax.ForExpr, key, value cty.Value) expressionReader {
+	bindings := map[string]cty.Value{loop.ValVar: value}
+	if loop.KeyVar != "" {
+		bindings[loop.KeyVar] = key
+	}
+
+	return reader.inIteration(loop, bindings)
 }
 
 func (reader expressionReader) inIteration(loop *hclsyntax.ForExpr, variables map[string]cty.Value) expressionReader {

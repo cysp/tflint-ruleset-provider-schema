@@ -501,12 +501,7 @@ func (walk *conversionWalker) inspectFor(loop *hclsyntax.ForExpr) {
 	}
 
 	for key, value := range input.Elements() {
-		vars := map[string]cty.Value{loop.ValVar: value}
-		if loop.KeyVar != "" {
-			vars[loop.KeyVar] = key
-		}
-
-		scoped := reader.inIteration(loop, vars)
+		scoped := reader.iterationScope(loop, key, value)
 		if loop.CondExpr != nil {
 			scoped.inspectInline(loop.CondExpr, walk.use, walk.report)
 
