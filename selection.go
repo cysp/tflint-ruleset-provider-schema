@@ -12,6 +12,7 @@ import (
 	"github.com/terraform-linters/tflint-plugin-sdk/terraform/lang/marks"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+	"github.com/zclconf/go-cty/cty/function"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
@@ -177,6 +178,8 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 		return reader.indexAlternatives(part)
 	case *hclsyntax.ForExpr:
 		return reader.forAlternatives(part)
+	case *hclsyntax.ConditionalExpr:
+		return reader.conditionalAlternatives(part)
 	}
 
 	pairs, diags := hcl.ExprMap(expr)
@@ -248,8 +251,11 @@ func (reader expressionReader) indexAlternatives(expr *hclsyntax.IndexExpr) alte
 
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
 	name := strings.TrimPrefix(call.Name, "core::")
-	if name == "merge" {
-		return reader.mergeAlternatives(call)
+	switch name {
+	case "merge":
+		return reader.collectionCall(call, stdlib.MergeFunc)
+	case "reverse":
+		return reader.collectionCall(call, stdlib.ReverseListFunc)
 	}
 
 	if call.ExpandFinal {
@@ -280,7 +286,7 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	return singleResult(cty.DynamicVal, false)
 }
 
-func (reader expressionReader) mergeAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
+func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, operation function.Function) alternativeResults {
 	args := make([]cty.Value, 0, len(call.Args))
 	guaranteed := true
 
@@ -309,7 +315,7 @@ func (reader expressionReader) mergeAlternatives(call *hclsyntax.FunctionCallExp
 		guaranteed = guaranteed && arg.IsKnown() && !arg.IsMarked()
 	}
 
-	value, err := stdlib.MergeFunc.Call(args)
+	value, err := operation.Call(args)
 	if err != nil {
 		return singleResult(cty.DynamicVal, false)
 	}
@@ -433,6 +439,52 @@ func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.R
 	return reader.read(source.child(source.elements[index]))
 }
 
+// HCL unifies the result types before selecting a branch. An opaque arm
+// cannot establish what coercion HCL would apply to its sibling.
+func (reader expressionReader) conditionalAlternatives(expr *hclsyntax.ConditionalExpr) alternativeResults {
+	guard := reader.alternative(expr.Condition)
+	condition, err := convert.Convert(guard.value(), cty.Bool)
+
+	if !guard.guaranteed || err != nil || !condition.IsKnown() || condition.IsNull() || condition.IsMarked() {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	left := reader.alternative(expr.TrueResult)
+	right := reader.alternative(expr.FalseResult)
+
+	for _, arm := range []alternativeResults{left, right} {
+		value := arm.value()
+		if !arm.guaranteed || value.Type().HasDynamicTypes() && !value.IsWhollyKnown() {
+			return singleResult(cty.DynamicVal, false)
+		}
+	}
+
+	selected := left
+	if !condition.True() {
+		selected = right
+	}
+
+	value, diags := conditionalValue(condition, left.value(), right.value())
+	if diags.HasErrors() {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	sourceType := selected.value().Type()
+	certain := value.IsWhollyKnown() || sourceType.Equals(value.Type()) || convert.GetConversion(sourceType, value.Type()) != nil
+
+	return singleResult(value, certain)
+}
+
+func conditionalValue(condition, left, right cty.Value) (cty.Value, hcl.Diagnostics) {
+	probe := hclsyntax.ConditionalExpr{
+		Condition:   &hclsyntax.LiteralValueExpr{Val: condition},
+		TrueResult:  &hclsyntax.LiteralValueExpr{Val: left},
+		FalseResult: &hclsyntax.LiteralValueExpr{Val: right},
+	}
+
+	return probe.Value(nil)
+}
+
 func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shape {
 	condition, ok := reader.selectorValue(expr.Condition)
 	if !ok || condition == cty.NilVal || condition.IsNull() {
@@ -464,11 +516,6 @@ func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shap
 
 	// HCL unifies the arms before selecting one. Obtain the result of each
 	// feasible arm using HCL's own conditional conversions (including marks).
-	probe := hclsyntax.ConditionalExpr{
-		TrueResult:  &hclsyntax.LiteralValueExpr{Val: left},
-		FalseResult: &hclsyntax.LiteralValueExpr{Val: right},
-	}
-
 	var choices []sourceExpr
 
 	for _, branch := range []bool{true, false} {
@@ -476,9 +523,7 @@ func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shap
 			continue
 		}
 
-		probe.Condition = &hclsyntax.LiteralValueExpr{Val: cty.BoolVal(branch)}
-
-		value, diags := probe.Value(nil)
+		value, diags := conditionalValue(cty.BoolVal(branch), left, right)
 		if diags.HasErrors() {
 			return shape{restricted: condition.IsMarked()}
 		}
