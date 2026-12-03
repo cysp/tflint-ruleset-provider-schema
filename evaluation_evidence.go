@@ -35,7 +35,7 @@ func (reader expressionReader) evaluationEvidence(expr hcl.Expression) evaluatio
 
 	expr = unwrapValue(expr)
 
-	native := reader.nativeEvaluation(expr)
+	native := reader.nativeEvaluation(expr, ok)
 	if native != unavailable {
 		return native
 	}
@@ -82,7 +82,50 @@ func (reader expressionReader) evaluationEvidence(expr hcl.Expression) evaluatio
 	return unavailable
 }
 
-func (reader expressionReader) nativeEvaluation(expr hcl.Expression) evaluationEvidence {
+// A failed traversal has no result to inspect. Replay it from the nearest
+// available prefix. Only marks on the path can protect a membership decision.
+// Callers separately trace any protected selection that supplied the prefix.
+func (reader expressionReader) publicTraversalError(ref hcl.Traversal) bool {
+	for end := len(ref) - 1; end > 0; end-- {
+		prefix := ref[:end]
+
+		value, ok := reader.value(&hclsyntax.ScopeTraversalExpr{Traversal: prefix, SrcRange: prefix.SourceRange()})
+		if !ok {
+			continue
+		}
+
+		_, evidence := traversePublic(value, ref[end:])
+
+		return evidence == evaluationError
+	}
+
+	return false
+}
+
+// A step through an opaque value has neither a public result nor a proven error.
+func traversePublic(value cty.Value, steps hcl.Traversal) (cty.Value, evaluationEvidence) {
+	for _, step := range steps {
+		if !value.IsKnown() || value.IsMarked() {
+			return cty.DynamicVal, unavailable
+		}
+
+		var diags hcl.Diagnostics
+
+		value, diags = step.TraversalStep(value)
+		if diags.HasErrors() {
+			return cty.DynamicVal, evaluationError
+		}
+	}
+
+	return value, possibleValue
+}
+
+func (reader expressionReader) nativeEvaluation(expr hcl.Expression, hostBound bool) evaluationEvidence {
+	if ref, traversal := expr.(*hclsyntax.ScopeTraversalExpr); traversal && !hostBound &&
+		reader.publicTraversalError(ref.Traversal) && !reader.protectedLookup(ref) {
+		return evaluationError
+	}
+
 	node, native := expr.(hclsyntax.Node)
 	if !native || callsFunction(node) {
 		return unavailable

@@ -114,7 +114,10 @@ source location. If a sensitive or ephemeral input selects an object, a
 finding needs a name and location shared by every possible selection. A
 protected value stored under a public key, including in an object generated
 by a comprehension, leaves the key eligible for a finding.
-If a protected input can make a `try` argument fail, a finding must hold for
+When a `try` argument accesses a missing member of a known public object,
+the rule can report a surplus key in the selected fallback. A protected value
+under a different key leaves the missing member public. If a protected
+input can make a `try` argument fail, a finding must hold for
 each result that `try` could return.
 
 When all keys are known, the rule suggests a close spelling if exactly one of
