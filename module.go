@@ -19,12 +19,33 @@ import (
 	"github.com/zclconf/go-cty/cty"
 )
 
+type repetition struct{ count, forEach hcl.Expression }
+
+// TFLint expands each declaration before merging overrides. Only the original
+// repetition can establish the ordinal of a bound argument from the primary.
+func (r repetition) bindsPrimary(filename string) bool {
+	r = r.effective()
+
+	return (r.count == nil || r.count.Range().Filename == filename) && (r.forEach == nil || r.forEach.Range().Filename == filename)
+}
+
+// Terraform rejects count and for_each together in a declaration. When
+// separate override layers supply them, instance expansion uses count.
+func (r repetition) effective() repetition {
+	if r.count != nil && r.forEach != nil && r.count.Range().Filename != r.forEach.Range().Filename {
+		r.forEach = nil
+	}
+
+	return r
+}
+
 type (
 	resourceName   struct{ typ, name string }
 	resourceConfig struct {
+		repetition
+
+		primary  string
 		provider hcl.Expression
-		count    hcl.Expression
-		forEach  hcl.Expression
 		bodies   []hcl.Body
 	}
 	providerSource struct {
@@ -175,6 +196,9 @@ func (m module) addResource(block *hcl.Block) error {
 	name := resourceName{block.Labels[0], block.Labels[1]}
 
 	resource := m.resources[name]
+	if len(resource.bodies) == 0 {
+		resource.primary = block.DefRange.Filename
+	}
 	if attr := meta.Attributes["count"]; attr != nil {
 		resource.count = attr.Expr
 	}

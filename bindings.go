@@ -15,7 +15,7 @@ import (
 // Each lookup stays within the matching parent instance.
 type bindingRequest struct{ attr, block string }
 
-type expandedBody func(bindingRequest) *hclext.BodyContent
+type expandedBody func(bindingRequest, string) *hclext.BodyContent
 
 // One SDK request expands all declarations of a resource type. Share that
 // result across the module while retaining each declaration's own instances.
@@ -34,11 +34,8 @@ func newResourceInspection(runner tflint.Runner, schema *tfjson.SchemaBlock) *re
 }
 
 func (inspection *resourceInspection) instance(name resourceName, resource resourceConfig, index int) expandedBody {
-	return func(request bindingRequest) *hclext.BodyContent {
-		// TFLint expands primary and override files separately, then merges
-		// overrides onto the first instance. Inspect the effective authored
-		// body with its own iteration context for overridden declarations.
-		if len(resource.bodies) != 1 {
+	return func(request bindingRequest, filename string) *hclext.BodyContent {
+		if filename != resource.primary || !resource.bindsPrimary(filename) {
 			return nil
 		}
 
@@ -118,8 +115,8 @@ func (layout *blockLayout) bindingSchema(request bindingRequest) *hclext.BodySch
 }
 
 func (parent expandedBody) child(block *hcl.Block, index int) expandedBody {
-	return func(request bindingRequest) *hclext.BodyContent {
-		body := parent(request)
+	return func(request bindingRequest, filename string) *hclext.BodyContent {
+		body := parent(request, filename)
 		if body == nil {
 			return nil
 		}
@@ -141,7 +138,7 @@ func (parent expandedBody) child(block *hcl.Block, index int) expandedBody {
 }
 
 func (parent expandedBody) count(block *hcl.Block) int {
-	body := parent(bindingRequest{block: block.Labels[0]})
+	body := parent(bindingRequest{block: block.Labels[0]}, block.DefRange.Filename)
 	if body == nil {
 		return 0
 	}
@@ -158,7 +155,7 @@ func (parent expandedBody) count(block *hcl.Block) int {
 }
 
 func (parent expandedBody) attribute(attr *hcl.Attribute) cty.Value {
-	body := parent(bindingRequest{attr: attr.Name})
+	body := parent(bindingRequest{attr: attr.Name}, attr.Range.Filename)
 	if body != nil {
 		if candidate := body.Attributes[attr.Name]; candidate != nil && candidate.Expr.Range() == attr.Expr.Range() {
 			if bound, ok := candidate.Expr.(*hclext.BoundExpr); ok {

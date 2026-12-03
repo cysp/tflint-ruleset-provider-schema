@@ -32,6 +32,7 @@ func TestPlugin(t *testing.T) {
 	t.Setenv("TFLINT_PLUGIN_DIR", bin)
 	t.Setenv("TF_DATA_DIR", ".terraform")
 
+	t.Run("provider iterator values", testProviderIteratorValues)
 	t.Run("module", testModule)
 	t.Run("uninitialized", testUninitialized)
 	t.Run("census", testCensus)
