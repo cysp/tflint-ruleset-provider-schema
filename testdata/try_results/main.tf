@@ -81,3 +81,31 @@ output "shadowed_input" {
   type      = list(object({ flag = bool }))
   value     = [for var in [local.private_object] : try({ extra = true, flag = var.status }, { flag = false })]
 }
+
+locals {
+  options          = { yes = { extra = true, flag = true }, other = sensitive({}) }
+  selected_options = { true = local.options, invalid = {} }[var.private_text]
+}
+
+output "public_member" {
+  type  = object({ flag = bool })
+  value = try(merge(local.options, {})[lower("YES")], { flag = false })
+}
+
+output "private_index" {
+  sensitive = true
+  type      = object({ flag = bool })
+  value     = try(local.options[var.private_text == "true" ? "yes" : "missing"], { flag = false })
+}
+
+output "private_membership" {
+  sensitive = true
+  type      = object({ flag = bool })
+  value     = try(local.selected_options[lower("YES")], { flag = false })
+}
+
+output "fallible_sibling" {
+  sensitive = true
+  type      = object({ flag = bool })
+  value     = try(merge(local.options, { other = tobool(var.private_text) })[lower("YES")], { flag = false })
+}

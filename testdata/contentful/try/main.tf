@@ -29,13 +29,34 @@ resource "contentful_content_type" "page" {
   )
 }
 
-output "provider_disabled" { value = contentful_content_type.page.fields[0].disabled }
+output "provider_disabled" {
+  value     = contentful_content_type.page.fields[0].disabled
+  sensitive = true
+}
 
 output "declared" {
-  type  = object({ disabled = optional(bool, false) })
-  value = try(local.visibility["status"], { disbaled = true })
+  type = object({ disabled = optional(bool, false) })
+  value = try(
+    local.visibility["status"],
+    { disbaled = true },
+  )
+  sensitive = true
 }
 
 output "explicit" {
-  value = try(local.visibility["status"], convert({ disbaled = true }, object({ disabled = optional(bool, false) })))
+  value = try(
+    local.visibility["status"],
+    convert({ disbaled = true }, object({ disabled = optional(bool, false) })),
+  )
+  sensitive = true
+}
+
+variable "private_key" {
+  type      = string
+  default   = "status"
+  sensitive = true
+}
+
+locals {
+  private_visibility = { title = local.visibility, status = {} }[var.private_key]
 }
