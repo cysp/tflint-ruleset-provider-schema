@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.3](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.2...v0.1.3) (2026-12-03)
+
+
+### Features
+
+* check discarded attributes in explicit convert calls ([5eac87b](https://github.com/cysp/tflint-ruleset-provider-schema/commit/5eac87b308b2830c80b2ce6982a75a40cc336910))
+* check discarded attributes in module arguments ([142080c](https://github.com/cysp/tflint-ruleset-provider-schema/commit/142080c69add3f0670777f1c5d55d589700725be))
+* detect discarded attributes in variable and output conversions ([d5094d3](https://github.com/cysp/tflint-ruleset-provider-schema/commit/d5094d35410a2a2df7f0bdacd89b2e66de5ebaad))
+
+
+### Bug fixes
+
+* preserve provider argument bindings across partial overrides ([41053b0](https://github.com/cysp/tflint-ruleset-provider-schema/commit/41053b0ce436da38ea039e43c12a78e839952969))
+
 ## [0.1.2](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.1...v0.1.2) (2026-12-02)
 
 ### Upgrading from v0.1.1
