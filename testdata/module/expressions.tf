@@ -199,3 +199,7 @@ resource "example_item" "empty_sensitive_count" {
   count   = sensitive(0)
   entries = [{ never_created = true }]
 }
+
+resource "example_item" "common_deferred" {
+  entries = [uuid() == "a" ? { field = "a", common_extra = true } : { field = "b", common_extra = false }]
+}

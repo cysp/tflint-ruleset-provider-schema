@@ -1,9 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"path/filepath"
-
 	"github.com/hashicorp/hcl/v2"
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/terraform-linters/tflint-plugin-sdk/tflint"
@@ -22,30 +19,9 @@ func (*discardedAttributeRule) Link() string {
 }
 
 func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
-	// TFLint can attribute child-module issues to input variables, but a
-	// literal key belongs to the module that authored it.
-	path, err := runner.GetModulePath()
-	if err != nil {
-		return fmt.Errorf("reading module path: %w", err)
-	}
-
-	if !path.IsRoot() {
-		return nil
-	}
-
-	mod, err := readModule(runner)
+	mod, root, err := readRootModule(runner)
 	if err != nil || len(mod.resources) == 0 {
 		return err
-	}
-
-	original, err := runner.GetOriginalwd()
-	if err != nil {
-		return fmt.Errorf("reading original working directory: %w", err)
-	}
-
-	root := mod.dir
-	if !filepath.IsAbs(root) {
-		root = filepath.Join(original, root)
 	}
 
 	schemas, err := loadProviderSchemas(root)
@@ -55,7 +31,7 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 
 	issues := discardedAttributes{}
 	scope := moduleScope(runner, mod)
-	reader := expressionReader{eval: scope.evaluate, moduleEval: scope.evaluate, files: mod.files, locals: mod.locals, resolved: map[string]shape{}}
+	reader := scope.reader()
 
 	inspections := map[*tfjson.SchemaBlock]*resourceInspection{}
 
@@ -78,5 +54,5 @@ func (r *discardedAttributeRule) Check(runner tflint.Runner) error {
 		}
 	}
 
-	return issues.emit(func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) })
+	return issues.emit("The provider's object type", func(message string, at hcl.Range) error { return runner.EmitIssue(r, message, at) })
 }

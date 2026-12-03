@@ -62,6 +62,31 @@ type (
 	}
 )
 
+// A finding belongs to the root that authored the conversion. TFLint
+// rewrites child-module diagnostics to the inputs that called the module.
+func readRootModule(runner tflint.Runner) (module, string, error) {
+	path, err := runner.GetModulePath()
+	if err != nil {
+		return module{}, "", fmt.Errorf("reading module path: %w", err)
+	}
+
+	if !path.IsRoot() {
+		return module{}, "", nil
+	}
+
+	mod, err := readModule(runner)
+	if err != nil || len(mod.files) == 0 {
+		return mod, "", err
+	}
+
+	original, err := runner.GetOriginalwd()
+	if err != nil {
+		return mod, "", fmt.Errorf("reading original working directory: %w", err)
+	}
+
+	return mod, absoluteFrom(original, mod.dir), nil
+}
+
 func readModule(runner tflint.Runner) (module, error) {
 	files, err := runner.GetFiles()
 	if err != nil {
@@ -75,26 +100,15 @@ func readModule(runner tflint.Runner) (module, error) {
 		resources: make(map[resourceName]resourceConfig),
 		providers: make(map[string]providerSource),
 	}
-	// Terraform applies override files last, in lexical order within each group.
-	paths := slices.Sorted(maps.Keys(files))
+
+	paths := moduleFileOrder(files)
 	if len(paths) == 0 {
 		return mod, nil
 	}
 
 	mod.dir = filepath.Dir(paths[0])
 
-	var primary, overrides []string
-
 	for _, path := range paths {
-		base := strings.TrimSuffix(filepath.Base(path), ".json")
-		if base == "override.tf" || strings.HasSuffix(base, "_override.tf") {
-			overrides = append(overrides, path)
-		} else {
-			primary = append(primary, path)
-		}
-	}
-
-	for _, path := range append(primary, overrides...) {
 		content, _, diags := files[path].Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 			{Type: "resource", LabelNames: []string{"type", "name"}},
 			{Type: "terraform"},
@@ -129,6 +143,22 @@ func readModule(runner tflint.Runner) (module, error) {
 	}
 
 	return mod, nil
+}
+
+// Terraform applies override files last, in lexical order within each group.
+func moduleFileOrder(files map[string]*hcl.File) []string {
+	var primary, overrides []string
+
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		base := strings.TrimSuffix(filepath.Base(path), ".json")
+		if base == "override.tf" || strings.HasSuffix(base, "_override.tf") {
+			overrides = append(overrides, path)
+		} else {
+			primary = append(primary, path)
+		}
+	}
+
+	return append(primary, overrides...)
 }
 
 // A decoded JSON interpolation may have no independently evaluable source
@@ -199,6 +229,7 @@ func (m module) addResource(block *hcl.Block) error {
 	if len(resource.bodies) == 0 {
 		resource.primary = block.DefRange.Filename
 	}
+
 	if attr := meta.Attributes["count"]; attr != nil {
 		resource.count = attr.Expr
 	}

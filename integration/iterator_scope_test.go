@@ -62,8 +62,6 @@ func testIteratorScope(t *testing.T, root string) {
 	})
 }
 
-const galleryTypo = "ommitted" //nolint:misspell // The authored key from the gallery fixture.
-
 func testProviderIteratorValues(t *testing.T) {
 	t.Helper()
 	root := fixture(t, filepath.Join("contentful", "iterators"))

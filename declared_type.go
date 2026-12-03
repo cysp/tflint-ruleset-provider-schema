@@ -1,0 +1,385 @@
+package main
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
+	hcljson "github.com/hashicorp/hcl/v2/json"
+	"github.com/terraform-linters/tflint-plugin-sdk/tflint"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+)
+
+type declaredTypeRule struct{ tflint.DefaultRule }
+
+func (*declaredTypeRule) Name() string              { return "provider_schema_discarded_typed_object_attribute" }
+func (*declaredTypeRule) Enabled() bool             { return false }
+func (*declaredTypeRule) Severity() tflint.Severity { return tflint.WARNING }
+func (*declaredTypeRule) Link() string {
+	return "https://github.com/cysp/tflint-ruleset-provider-schema#terraform-type-conversions"
+}
+
+func (r *declaredTypeRule) Check(runner tflint.Runner) error {
+	mod, root, err := readRootModule(runner)
+	if err != nil || len(mod.files) == 0 {
+		return err
+	}
+
+	var config struct {
+		VarFiles []string `hclext:"var_files,optional"`
+	}
+
+	err = runner.DecodeRuleConfig(r.Name(), &config)
+	if err != nil {
+		return fmt.Errorf("reading %s configuration: %w", r.Name(), err)
+	}
+
+	groups, err := moduleBlockGroups(mod.files)
+	if err != nil {
+		return err
+	}
+
+	decls := declarations(groups)
+	scope := moduleScope(runner, mod)
+	scope.requireValueEvidence = true
+	reader := scope.reader()
+	issues := discardedAttributes{}
+
+	constants := constantReader(mod.files)
+	for _, decl := range decls.variables {
+		decl.checkDefault(constants, issues.report)
+	}
+
+	for _, output := range decls.outputs {
+		target := constraintOf(output["type"])
+		target.checkDefaults(constants, issues.report)
+
+		if value := output["value"]; value != nil {
+			target.check(reader, sourceExpr{expr: value.Expr}, issues.report)
+		}
+	}
+
+	err = decls.checkAssignments(root, mod.dir, config.VarFiles, issues.report)
+	if err != nil {
+		return err
+	}
+
+	return issues.emit("The declared object type", func(message string, at hcl.Range) error {
+		return runner.EmitIssue(r, message, at)
+	})
+}
+
+type typeConstraint struct {
+	expr     hcl.Expression
+	typ      cty.Type
+	defaults *typeexpr.Defaults
+}
+
+func constraintOf(attr *hcl.Attribute) typeConstraint {
+	if attr == nil {
+		return typeConstraint{}
+	}
+
+	return parseConstraint(attr.Expr)
+}
+
+func parseConstraint(expr hcl.Expression) typeConstraint {
+	typ, defaults, diags := typeexpr.TypeConstraintWithDefaults(expr)
+	if diags.HasErrors() {
+		return typeConstraint{}
+	}
+
+	return typeConstraint{expr, typ, defaults}
+}
+
+func constantReader(files map[string]*hcl.File) expressionReader {
+	return expressionReader{files: files, eval: func(expr hcl.Expression) (cty.Value, bool) {
+		value, diags := expr.Value(nil)
+
+		return value, !diags.HasErrors()
+	}}
+}
+
+func (target typeConstraint) convert(value cty.Value) (cty.Value, bool) {
+	if target.defaults != nil && !value.IsNull() {
+		value = target.defaults.Apply(value)
+	}
+
+	converted, err := convert.Convert(value, target.typ)
+
+	return converted, err == nil
+}
+
+// Keep the before-conversion value with its source. A known failed conversion
+// is a Terraform error; it cannot silently discard a key.
+func (target typeConstraint) check(reader expressionReader, source sourceExpr, report reportIssue) {
+	if target.typ == cty.NilType || !containsObject(target.typ) {
+		return
+	}
+
+	value, ok := source.value(reader)
+	if (!ok || !value.IsKnown()) && reader.evaluationEvidence(source.expr) != possibleValue {
+		return
+	}
+
+	if !ok || value.ContainsMarked() || reader.protectedLookup(source.expr) {
+		// Reconstruct public structure without using a protected value to
+		// decide whether publishing this finding would reveal a conversion error.
+		value = reader.reconstructAlternative(source.expr)
+	} else {
+		source.bound = value
+	}
+
+	if _, valid := target.convert(value); !valid {
+		return
+	}
+
+	reader.checkType(source, target.typ, report)
+}
+
+// The constraint decoder has already narrowed defaults embedded in optional().
+// Walk the original type expression to recover those authored keys.
+func (target typeConstraint) checkDefaults(reader expressionReader, report reportIssue) {
+	if target.expr == nil || target.defaults == nil {
+		return
+	}
+
+	var use *hcl.Range
+	if hcljson.IsJSONExpression(target.expr) {
+		use = target.expr.Range().Ptr()
+	}
+
+	checkOptionalDefaults(reader, target.expr, use, report)
+}
+
+func checkOptionalDefaults(reader expressionReader, expr hcl.Expression, use *hcl.Range, report reportIssue) {
+	call, diags := hcl.ExprCall(expr)
+	if diags.HasErrors() || len(call.Arguments) == 0 {
+		return
+	}
+
+	arg := call.Arguments[0]
+	switch call.Name {
+	case "optional":
+		if len(call.Arguments) > 1 {
+			parseConstraint(arg).check(reader, sourceExpr{expr: call.Arguments[1], use: use}, report)
+		}
+
+		checkOptionalDefaults(reader, arg, use, report)
+	case "map", "list", "set":
+		checkOptionalDefaults(reader, arg, use, report)
+	case "tuple":
+		elements, _ := hcl.ExprList(arg)
+		for _, elem := range elements {
+			checkOptionalDefaults(reader, elem, use, report)
+		}
+	case "object":
+		members, _ := hcl.ExprMap(arg)
+		for _, member := range members {
+			checkOptionalDefaults(reader, member.Value, use, report)
+		}
+	}
+}
+
+type variableDeclaration struct {
+	target typeConstraint
+	value  hcl.Expression
+	stages []typeConstraint
+}
+
+func (decl *variableDeclaration) merge(attrs hcl.Attributes) {
+	if typ := attrs["type"]; typ != nil {
+		decl.target = constraintOf(typ)
+	}
+
+	if value := attrs["default"]; value != nil {
+		decl.value = value.Expr
+		decl.stages = nil
+	}
+
+	if decl.value != nil && decl.target.typ != cty.NilType && (attrs["default"] != nil || attrs["type"] != nil) {
+		stage := decl.target
+		// Terraform applies optional defaults while decoding a default and
+		// its type in one block. Merging a new type or default alone uses
+		// a plain cty conversion on the value from the preceding stage.
+		if attrs["default"] == nil || attrs["type"] == nil {
+			stage.defaults = nil
+		}
+
+		decl.stages = append(decl.stages, stage)
+	}
+}
+
+func (decl *variableDeclaration) checkDefault(reader expressionReader, report reportIssue) {
+	decl.target.checkDefaults(reader, report)
+
+	if len(decl.stages) == 0 {
+		return
+	}
+
+	raw, diags := decl.value.Value(nil)
+	if diags.HasErrors() {
+		return
+	}
+
+	source := sourceExpr{expr: decl.value, bound: raw}
+	pending := discardedAttributes{}
+
+	value := raw
+
+	for i, stage := range decl.stages {
+		if stage.expr != decl.target.expr {
+			// An earlier constraint may already have supplied an optional
+			// default before an override widened the variable's type.
+			stage.checkDefaults(reader, pending.report)
+		}
+
+		converted, valid := stage.convert(value)
+		if !valid {
+			return
+		}
+
+		reader.checkType(source, stage.typ, pending.report)
+
+		if i+1 < len(decl.stages) {
+			source = reader.convertedDefault(source, converted.Type())
+		}
+
+		value = converted
+	}
+
+	for key, hint := range pending {
+		report(key.name, hint, key.at)
+	}
+}
+
+type convertedDefault struct {
+	hcl.Expression
+
+	authored shape
+}
+
+// Keep the original keys that reach the next conversion. Object types supply
+// the complete set of present names (including defaults) for spelling hints.
+// Sets can reorder and coalesce authored elements, but every one converts to
+// the same element type. A set or list cannot subsequently convert to a tuple.
+func (reader expressionReader) convertedDefault(source sourceExpr, result cty.Type) sourceExpr {
+	if source.expr == nil || !containsObject(result) {
+		return source
+	}
+
+	before := reader.read(source)
+	after := shape{present: before.present, complete: before.complete}
+
+	switch {
+	case result.IsObjectType(), result.IsMapType():
+		if result.IsObjectType() {
+			after.complete = true
+			after.present = map[string]bool{}
+
+			for name := range result.AttributeTypes() {
+				after.present[name] = true
+			}
+		}
+
+		for member := range before.members {
+			if !member.literal || !after.present[member.name] {
+				continue
+			}
+
+			var field cty.Type
+			if result.IsObjectType() {
+				field = result.AttributeType(member.name)
+			} else {
+				field = result.ElementType()
+			}
+
+			member.value = reader.convertedDefault(member.value, field)
+			after.items = append(after.items, member)
+		}
+	case result.IsTupleType(), result.IsListType(), result.IsSetType():
+		for i, element := range before.indexedElements {
+			var item cty.Type
+			if result.IsTupleType() {
+				item = result.TupleElementType(i)
+			} else {
+				item = result.ElementType()
+			}
+
+			after.elements = append(after.elements, reader.convertedDefault(element, item))
+		}
+	}
+
+	return sourceExpr{expr: &convertedDefault{source.expr, after}}
+}
+
+type languageDeclarations struct {
+	variables map[string]*variableDeclaration
+	outputs   map[string]hcl.Attributes
+}
+
+func declarations(groups map[string]hcl.Blocks) languageDeclarations {
+	decls := languageDeclarations{map[string]*variableDeclaration{}, map[string]hcl.Attributes{}}
+
+	for _, layers := range groups {
+		block := layers[0]
+		switch block.Type {
+		case "variable":
+			decl := &variableDeclaration{}
+			for _, layer := range layers {
+				decl.merge(blockAttributes(layer, "type", "default"))
+			}
+
+			decls.variables[block.Labels[0]] = decl
+		case "output":
+			decls.outputs[block.Labels[0]] = mergedAttributes(layers, []string{"type", "value"})
+		}
+	}
+
+	return decls
+}
+
+func blockAttributes(block *hcl.Block, names ...string) hcl.Attributes {
+	schema := &hcl.BodySchema{}
+	for _, name := range names {
+		schema.Attributes = append(schema.Attributes, hcl.AttributeSchema{Name: name})
+	}
+
+	content, _, _ := block.Body.PartialContent(schema)
+
+	return content.Attributes
+}
+
+func mergedAttributes(blocks hcl.Blocks, names []string) hcl.Attributes {
+	attrs := hcl.Attributes{}
+	for _, block := range blocks {
+		maps.Copy(attrs, blockAttributes(block, names...))
+	}
+
+	return attrs
+}
+
+func moduleBlockGroups(files map[string]*hcl.File) (map[string]hcl.Blocks, error) {
+	groups := map[string]hcl.Blocks{}
+
+	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
+		{Type: "variable", LabelNames: []string{"name"}},
+		{Type: "output", LabelNames: []string{"name"}},
+	}}
+	for _, name := range moduleFileOrder(files) {
+		content, _, diags := files[name].Body.PartialContent(schema)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("reading blocks in %s: %w", name, diags)
+		}
+
+		for _, block := range content.Blocks {
+			key := strings.Join(append([]string{block.Type}, block.Labels...), "\x00")
+			groups[key] = append(groups[key], block)
+		}
+	}
+
+	return groups, nil
+}

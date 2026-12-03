@@ -19,13 +19,14 @@ import (
 // TFLint's EvaluateExpr operates in module scope. Iterators belong to an
 // individual resource or dynamic block and are inherited by its descendants.
 type evaluationScope struct {
-	module         func(hcl.Expression) (cty.Value, bool)
-	files          map[string]*hcl.File
-	deferredLocals map[string]bool
-	locals         hcl.Attributes
-	variables      map[string]cty.ValueMarks
-	iterators      map[string]cty.Value
-	unbound        bool // the enclosing expansion could have sampled or disclosed a selector
+	requireValueEvidence bool // a placeholder for an unevaluated expression cannot establish a value
+	module               func(hcl.Expression) (cty.Value, bool)
+	files                map[string]*hcl.File
+	deferredLocals       map[string]bool
+	locals               hcl.Attributes
+	variables            map[string]cty.ValueMarks
+	iterators            map[string]cty.Value
+	unbound              bool // the enclosing expansion could have sampled or disclosed a selector
 }
 
 func moduleScope(runner tflint.Runner, mod module) evaluationScope {
@@ -65,6 +66,10 @@ func moduleScope(runner tflint.Runner, mod module) evaluationScope {
 		variables:      mod.variables,
 		deferredLocals: map[string]bool{},
 	}
+}
+
+func (scope evaluationScope) reader() expressionReader {
+	return expressionReader{requireValueEvidence: scope.requireValueEvidence, eval: scope.evaluate, moduleEval: scope.evaluate, files: scope.files, locals: scope.locals, resolved: map[string]shape{}}
 }
 
 func (scope evaluationScope) withIterator(name string, value cty.Value) evaluationScope {
@@ -109,6 +114,12 @@ func (scope evaluationScope) bindsIterator(name string, expr hcl.Expression) boo
 
 func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 	if scope.deferred(expr) {
+		if scope.requireValueEvidence {
+			return deferredInput(expr)
+		}
+
+		// The provider shape reader can still compare alternatives to an
+		// unknown selector without using its sampled value.
 		return cty.DynamicVal, true
 	}
 
@@ -120,6 +131,17 @@ func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 		scope.iterators = nil
 	}
 
+	ctx := scope.evaluationContext(expr)
+	if ctx == nil {
+		return cty.NilVal, false
+	}
+
+	value, diags := expr.Value(ctx)
+
+	return value, !diags.HasErrors()
+}
+
+func (scope evaluationScope) evaluationContext(expr hcl.Expression) *hcl.EvalContext {
 	refs := expr.Variables()
 
 	// Resolve module references separately so that a local used alongside
@@ -149,7 +171,7 @@ func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 
 			value, ok := scope.module(&hclsyntax.ScopeTraversalExpr{Traversal: root, SrcRange: root.SourceRange()})
 			if !ok {
-				return cty.NilVal, false
+				return nil
 			}
 
 			variables[name] = value
@@ -163,7 +185,7 @@ func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 
 		value, ok := scope.moduleMember(ref[:2], attr.Name)
 		if !ok {
-			return cty.NilVal, false
+			return nil
 		}
 
 		members[name][attr.Name] = value
@@ -175,9 +197,7 @@ func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 		}
 	}
 
-	value, diags := expr.Value(&hcl.EvalContext{Variables: variables})
-
-	return value, !diags.HasErrors()
+	return &hcl.EvalContext{Variables: variables}
 }
 
 func (scope evaluationScope) moduleMember(ref hcl.Traversal, attr string) (cty.Value, bool) {

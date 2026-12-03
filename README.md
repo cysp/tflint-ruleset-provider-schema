@@ -5,6 +5,9 @@ This plugin reports keys that the managed resource's provider schema would
 discard, including keys supplied by locals, variables and generated objects. It reads the
 schemas of the providers installed in your Terraform root. [Terraform object conversion](https://developer.hashicorp.com/terraform/language/expressions/type-constraints#conversion-of-complex-types)
 
+An opt-in rule also checks object types declared in Terraform configuration.
+[Terraform type conversions](#terraform-type-conversions)
+
 For example, this header in a Census custom API destination passes
 `terraform validate` with `cysp/censusworkspace` v0.0.6:
 
@@ -152,8 +155,62 @@ continues inspecting the others. Set `TFLINT_LOG=debug` for the reason.
 For sources that depend on `path.cwd`, run TFLint from the initialized root.
 Use `abspath(path.root)` when the source should follow the root directory.
 
-To check literals authored inside a child module, initialize and lint that
-directory as a root. TFLint suppresses those diagnostics when following module calls.
+The provider rule inspects resources in the directory being linted. To check a
+resource inside a child module, initialize and lint the child as a root. A run
+from the parent does not trace the child's resource arguments back to a caller
+input.
+
+## Terraform type conversions
+
+Enable `provider_schema_discarded_typed_object_attribute` to warn when Terraform
+converts a wider object to an object type declared in configuration. The
+variable or output supplies the target type, so this rule can run
+in a root with no installed providers. Its separate warning lets teams decide
+whether to flag deliberate projections in variables and outputs independently of
+errors at provider arguments. With a local build of this plugin, add the
+following to `.tflint.hcl`.
+
+```hcl
+rule "provider_schema_discarded_typed_object_attribute" {
+  enabled = true
+}
+```
+
+To check declared types alone, run
+`tflint --only=provider_schema_discarded_typed_object_attribute`. This also
+works in a root whose managed resources use providers you have yet to install.
+
+For example, this default silently plans `var.gallery_options.omitted = false`.
+The warning points to `ommitted`. Correcting it to `omitted` changes the value
+to `true`.
+
+```hcl
+variable "gallery_options" {
+  type    = object({ omitted = optional(bool, false) })
+  default = { ommitted = true }
+}
+```
+
+The rule checks variable defaults, defaults inside `optional(type, default)`,
+and typed outputs.
+It follows object elements inside lists, sets, tuples and maps. A map accepts
+arbitrary keys, and an absent optional attribute takes its declared default.
+A surplus key can produce a warning even when there is no close spelling.
+
+Some functions, such as `uuid()`, produce their value at apply time. A
+literal key beside `uuid()` can still be checked. When an operand combines
+that call with another operation, such as `tonumber(var.text) + length(uuid())`,
+the rule may have too little evidence that the operand produced a value.
+A valid conversion can then go unreported.
+
+The rule also checks each assignment in `terraform.tfvars`, `terraform.tfvars.json`
+and `*.auto.tfvars[.json]`. Add `var_files = ["staging.tfvars"]` to the rule
+block to inspect additional files. Relative paths start at the Terraform root.
+A warning describes what that assignment would lose if used. A higher-precedence
+input can supply a different value for the plan. TFLint exposes no source range
+for a command-line or environment assignment. TFLint 0.66 reads ignore
+annotations from module configuration files only. An ignore comment in a
+variable file leaves that assignment's warning active.
 
 [Development and release instructions](DEVELOPMENT.md)
 

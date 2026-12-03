@@ -163,7 +163,7 @@ func TestSuggestion(t *testing.T) {
 				"valid": {Optional: !testCase.readOnlyValid, Computed: testCase.readOnlyValid},
 				"value": {Optional: true, Computed: true},
 			}
-			if got := suggestion(testCase.typo, fields, testCase.present); got != testCase.want {
+			if got := suggestion(testCase.typo, fields, testCase.present, writableAttribute); got != testCase.want {
 				t.Errorf("suggestion(%q) = %q, want %q", testCase.typo, got, testCase.want)
 			}
 		})

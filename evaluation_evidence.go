@@ -1,0 +1,123 @@
+package main
+
+import (
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	hcljson "github.com/hashicorp/hcl/v2/json"
+	"github.com/zclconf/go-cty/cty"
+)
+
+type evaluationEvidence uint8
+
+const (
+	possibleValue evaluationEvidence = iota
+	unavailable
+	evaluationError
+)
+
+// TFLint can lack a binding or a function even when Terraform can evaluate
+// the expression. An opaque host error establishes neither a conversion input
+// nor a reason for try to advance to its next argument.
+func (reader expressionReader) evaluationEvidence(expr hcl.Expression) evaluationEvidence {
+	value, ok := reader.value(expr)
+	if ok && value.IsKnown() {
+		return possibleValue
+	}
+
+	if hcljson.IsJSONExpression(expr) {
+		template, decoded := reader.decodedTemplate(expr.Range())
+		if decoded && template != nil {
+			expr = template
+		}
+	}
+
+	expr = unwrapValue(expr)
+
+	native := reader.nativeEvaluation(expr)
+	if native != unavailable {
+		return native
+	}
+
+	// HCL evaluates every constructor operand, including overwritten object
+	// members. One failed operand prevents the whole value from existing.
+	pairs, objDiags := hcl.ExprMap(expr)
+	if !objDiags.HasErrors() {
+		result := possibleValue
+		for _, pair := range pairs {
+			result = max(result, reader.evaluationEvidence(pair.Key), reader.evaluationEvidence(pair.Value))
+			if result == evaluationError {
+				break
+			}
+		}
+
+		return result
+	}
+
+	elems, listDiags := hcl.ExprList(expr)
+	if !listDiags.HasErrors() {
+		result := possibleValue
+		for _, elem := range elems {
+			result = max(result, reader.evaluationEvidence(elem))
+			if result == evaluationError {
+				break
+			}
+		}
+
+		return result
+	}
+
+	// Unknown host values still supply evidence. The raw success or failure
+	// of an operation on a protected input cannot decide whether to report.
+	marked, _ := reader.inputProtection(expr)
+	if ok || marked || reader.protectedLookup(expr) {
+		return possibleValue
+	}
+
+	return unavailable
+}
+
+func (reader expressionReader) nativeEvaluation(expr hcl.Expression) evaluationEvidence {
+	node, native := expr.(hclsyntax.Node)
+	if !native || callsFunction(node) {
+		return unavailable
+	}
+
+	scope := evaluationScope{module: reader.publicOperand}
+
+	ctx := scope.evaluationContext(expr)
+	if ctx == nil {
+		return unavailable
+	}
+
+	_, diags := expr.Value(ctx)
+	if diags.HasErrors() {
+		return evaluationError
+	}
+
+	return possibleValue
+}
+
+// HCL's local evaluator has no Terraform function table. Its missing-function
+// diagnostic describes this evaluation context.
+func callsFunction(node hclsyntax.Node) bool {
+	var hasFunction bool
+
+	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
+		if _, ok := child.(*hclsyntax.FunctionCallExpr); ok {
+			hasFunction = true
+		}
+
+		return nil
+	})
+
+	return hasFunction
+}
+
+func (reader expressionReader) publicOperand(expr hcl.Expression) (cty.Value, bool) {
+	value, ok := reader.value(expr)
+	if !ok || value.ContainsMarked() || reader.protectedLookup(expr) {
+		return cty.NilVal, false
+	}
+
+	return value, true
+}

@@ -151,7 +151,7 @@ func (control *iterationControl) Value(ctx *hcl.EvalContext) (cty.Value, hcl.Dia
 
 func (reader expressionReader) inIteration(loop *hclsyntax.ForExpr, variables map[string]cty.Value) expressionReader {
 	parent := reader
-	scope := evaluationScope{module: parent.value, iterators: variables}
+	scope := evaluationScope{requireValueEvidence: reader.requireValueEvidence, module: parent.value, iterators: variables}
 
 	reader.eval = func(expr hcl.Expression) (cty.Value, bool) {
 		if !loop.Range().Overlaps(expr.Range()) {
