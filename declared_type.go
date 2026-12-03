@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -63,6 +62,11 @@ func (r *declaredTypeRule) Check(runner tflint.Runner) error {
 	}
 
 	err = decls.checkAssignments(root, mod.dir, config.VarFiles, issues.report)
+	if err != nil {
+		return err
+	}
+
+	err = decls.checkCalls(root, scope, runner, issues.report)
 	if err != nil {
 		return err
 	}
@@ -319,10 +323,11 @@ func (reader expressionReader) convertedDefault(source sourceExpr, result cty.Ty
 type languageDeclarations struct {
 	variables map[string]*variableDeclaration
 	outputs   map[string]hcl.Attributes
+	calls     map[string]hcl.Blocks
 }
 
 func declarations(groups map[string]hcl.Blocks) languageDeclarations {
-	decls := languageDeclarations{map[string]*variableDeclaration{}, map[string]hcl.Attributes{}}
+	decls := languageDeclarations{map[string]*variableDeclaration{}, map[string]hcl.Attributes{}, map[string]hcl.Blocks{}}
 
 	for _, layers := range groups {
 		block := layers[0]
@@ -336,6 +341,8 @@ func declarations(groups map[string]hcl.Blocks) languageDeclarations {
 			decls.variables[block.Labels[0]] = decl
 		case "output":
 			decls.outputs[block.Labels[0]] = mergedAttributes(layers, []string{"type", "value"})
+		case "module":
+			decls.calls[block.Labels[0]] = layers
 		}
 	}
 
@@ -353,21 +360,13 @@ func blockAttributes(block *hcl.Block, names ...string) hcl.Attributes {
 	return content.Attributes
 }
 
-func mergedAttributes(blocks hcl.Blocks, names []string) hcl.Attributes {
-	attrs := hcl.Attributes{}
-	for _, block := range blocks {
-		maps.Copy(attrs, blockAttributes(block, names...))
-	}
-
-	return attrs
-}
-
 func moduleBlockGroups(files map[string]*hcl.File) (map[string]hcl.Blocks, error) {
 	groups := map[string]hcl.Blocks{}
 
 	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 		{Type: "variable", LabelNames: []string{"name"}},
 		{Type: "output", LabelNames: []string{"name"}},
+		{Type: "module", LabelNames: []string{"name"}},
 	}}
 	for _, name := range moduleFileOrder(files) {
 		content, _, diags := files[name].Body.PartialContent(schema)

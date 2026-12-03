@@ -158,7 +158,8 @@ Use `abspath(path.root)` when the source should follow the root directory.
 The provider rule inspects resources in the directory being linted. To check a
 resource inside a child module, initialize and lint the child as a root. A run
 from the parent does not trace the child's resource arguments back to a caller
-input.
+input. The [declared-type rule](#terraform-type-conversions) can check the
+conversion at the module call itself.
 
 ## Terraform type conversions
 
@@ -166,7 +167,7 @@ Enable `provider_schema_discarded_typed_object_attribute` to warn when Terraform
 converts a wider object to an object type declared in configuration. The
 variable or output supplies the target type, so this rule can run
 in a root with no installed providers. Its separate warning lets teams decide
-whether to flag deliberate projections in variables and outputs independently of
+whether to flag deliberate projections at module interfaces independently of
 errors at provider arguments. With a local build of this plugin, add the
 following to `.tflint.hcl`.
 
@@ -192,7 +193,7 @@ variable "gallery_options" {
 ```
 
 The rule checks variable defaults, defaults inside `optional(type, default)`,
-and typed outputs.
+module call arguments and typed outputs.
 It follows object elements inside lists, sets, tuples and maps. A map accepts
 arbitrary keys, and an absent optional attribute takes its declared default.
 A surplus key can produce a warning even when there is no close spelling.
@@ -211,6 +212,18 @@ input can supply a different value for the plan. TFLint exposes no source range
 for a command-line or environment assignment. TFLint 0.66 reads ignore
 annotations from module configuration files only. An ignore comment in a
 variable file leaves that assignment's warning active.
+
+Run TFLint in the module that owns the expression. For a module call the rule
+reads the child module's declared variable types and reports at the argument
+in the caller. Local relative sources can be read directly. For other sources,
+initialize the root so the installed module and its manifest are available.
+For a literal source such as a GitHub shorthand, the rule can use
+`terraform modules -json` to match the address Terraform installed. An
+uninstalled module elsewhere in the tree can prevent that lookup.
+An unresolved source, unmatched installation or unknown instance can leave a
+call unchecked. To check declarations inside the child, lint its directory as
+a root. A TFLint annotation at a use site can suppress an intentional
+projection in a module configuration file.
 
 [Development and release instructions](DEVELOPMENT.md)
 
