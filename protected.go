@@ -65,7 +65,7 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 				unboundControl = unboundControl || unbound
 			}
 		case *hclsyntax.ScopeTraversalExpr:
-			if !iteratorRefs[part.Traversal.SourceRange()] {
+			if !iteratorRefs[part.Traversal[0].SourceRange()] {
 				protected = reader.protectedLocal(part.Traversal, seen)
 			}
 		}
@@ -85,12 +85,13 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 	return marked || unavailable
 }
 
+// Every prefix of a traversal belongs to the same lexical binding.
 type iteratorReferences map[hcl.Range]bool
 
 func (refs iteratorReferences) add(scope hclsyntax.ChildScope) {
 	for _, ref := range scope.Expr.Variables() {
 		if _, bound := scope.LocalNames[ref.RootName()]; bound {
-			refs[ref.SourceRange()] = true
+			refs[ref[0].SourceRange()] = true
 		}
 	}
 }
@@ -101,7 +102,7 @@ func (refs iteratorReferences) usedBy(expr hcl.Expression) bool {
 	}
 
 	for _, ref := range expr.Variables() {
-		if refs[ref.SourceRange()] {
+		if refs[ref[0].SourceRange()] {
 			return true
 		}
 	}
@@ -132,7 +133,7 @@ func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool)
 			return true, false
 		}
 
-		unavailable = unavailable || !ok
+		unavailable = unavailable || !ok && !reader.publicTraversalError(ref)
 	}
 
 	return false, unavailable
