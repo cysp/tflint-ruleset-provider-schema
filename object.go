@@ -75,7 +75,7 @@ func (reader expressionReader) checkType(expr sourceExpr, want cty.Type, report 
 		})
 	case want.IsTupleType():
 		items := reader.read(expr)
-		if len(items.elements) == want.Length() {
+		if !items.partialElements && len(items.elements) == want.Length() {
 			for i, item := range items.indexedElements {
 				reader.checkType(item, want.TupleElementType(i), report)
 			}
@@ -91,7 +91,7 @@ func (reader expressionReader) visitValues(expr sourceExpr, mode tfjson.SchemaNe
 		visit(expr)
 	case tfjson.SchemaNestingModeList, tfjson.SchemaNestingModeSet:
 		items := reader.read(expr)
-		for _, item := range items.indexedElements {
+		for item := range items.allElements {
 			visit(item)
 		}
 	case tfjson.SchemaNestingModeMap:

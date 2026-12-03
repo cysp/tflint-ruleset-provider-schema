@@ -24,21 +24,22 @@ type sourceExpr struct {
 
 // Read one level at a time. The target type determines which children matter.
 type shape struct {
-	items           []objectItem
-	elements        []sourceExpr
-	scope           *expressionReader
-	use             *hcl.Range // overrides descendant locations at a shared use or JSON string
-	present         map[string]bool
-	complete        bool       // every object key is known
-	unordered       bool       // a set can be visited but cannot be indexed
-	partialElements bool       // guaranteed prefix of alternatives with different lengths
-	nonemptyChoice  bool       // every alternative has an element, even with disjoint keys
-	restricted      bool       // evaluated names could disclose a protected selector
-	unknownUse      *hcl.Range // sole possible source of additional merge keys
+	items             []objectItem
+	elements          []sourceExpr
+	unindexedElements []sourceExpr // present in every result, after a segment of unknown length
+	scope             *expressionReader
+	use               *hcl.Range // overrides descendant locations at a shared use or JSON string
+	present           map[string]bool
+	complete          bool       // every object key is known
+	unordered         bool       // a set can be visited but cannot be indexed
+	partialElements   bool       // additional positions or the total length may be unknown
+	nonemptyChoice    bool       // every alternative has an element, even with disjoint keys
+	restricted        bool       // evaluated names could disclose a protected selector
+	unknownUse        *hcl.Range // sole possible source of additional merge keys
 }
 
 func (s shape) hasElement() bool {
-	return s.nonemptyChoice || len(s.items) > 0 || len(s.elements) > 0
+	return s.nonemptyChoice || len(s.items) > 0 || len(s.elements) > 0 || len(s.unindexedElements) > 0
 }
 
 func (s shape) members(yield func(objectItem) bool) {
@@ -72,6 +73,28 @@ func (s shape) child(source sourceExpr) sourceExpr {
 	}
 
 	return source
+}
+
+func (s shape) allElements(yield func(sourceExpr) bool) {
+	for _, elem := range s.indexedElements {
+		if !yield(elem) {
+			return
+		}
+	}
+
+	for _, elem := range s.unindexedElements {
+		if !yield(s.child(elem)) {
+			return
+		}
+	}
+}
+
+func appendElement(s *shape, elem sourceExpr) {
+	if s.partialElements {
+		s.unindexedElements = append(s.unindexedElements, elem)
+	} else {
+		s.elements = append(s.elements, elem)
+	}
 }
 
 type expressionReader struct {
@@ -183,6 +206,8 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 
 	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
 		switch strings.TrimPrefix(call.Name, "core::") {
+		case "concat":
+			return reader.concat(call)
 		case "merge":
 			return reader.merge(call)
 		case "try":
@@ -323,6 +348,64 @@ func (reader expressionReader) local(expr *hclsyntax.ScopeTraversalExpr) shape {
 	value.use = expr.Range().Ptr()
 
 	return value
+}
+
+func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
+	value, _ := reader.value(call)
+	if call.ExpandFinal || knownCollection(value) && !reader.protectedLookup(call) {
+		return shape{} // use the complete pre-conversion value when available
+	}
+
+	if !reader.concatPreservesElements(call.Args) {
+		return shape{}
+	}
+
+	result := shape{use: call.Range().Ptr(), elements: []sourceExpr{}}
+
+	for _, arg := range call.Args {
+		part := reader.inspect(arg)
+		for _, elem := range part.indexedElements {
+			appendElement(&result, elem)
+		}
+
+		result.partialElements = result.partialElements || part.partialElements || part.elements == nil
+		for _, elem := range part.unindexedElements {
+			result.unindexedElements = append(result.unindexedElements, part.child(elem))
+		}
+	}
+
+	return result
+}
+
+// With a tuple operand, concat preserves each input element's type. Lists of
+// the same type also preserve it. Other lists can convert to a common type.
+func (reader expressionReader) concatPreservesElements(args []hclsyntax.Expression) bool {
+	var first cty.Type
+
+	hasTuple, sameLists := false, true
+
+	for i, arg := range args {
+		input := reader.alternative(arg)
+		value := input.value()
+
+		if len(input.values) == 0 || value.IsNull() {
+			return false
+		}
+
+		typ := value.Type()
+		if typ != cty.DynamicPseudoType && !typ.IsTupleType() && !typ.IsListType() {
+			return false
+		}
+
+		if i == 0 {
+			first = typ
+		}
+
+		hasTuple = hasTuple || typ.IsTupleType()
+		sameLists = sameLists && typ.IsListType() && typ.Equals(first)
+	}
+
+	return hasTuple || len(args) > 0 && sameLists
 }
 
 func (reader expressionReader) merge(call *hclsyntax.FunctionCallExpr) shape {
