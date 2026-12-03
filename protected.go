@@ -151,9 +151,5 @@ func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string
 
 	seen[name.Name] = true
 
-	if reader.moduleEval != nil {
-		reader.eval = reader.moduleEval
-	}
-
-	return reader.protectedLocalLookup(reader.locals[name.Name].Expr, seen)
+	return reader.inModule().protectedLocalLookup(reader.locals[name.Name].Expr, seen)
 }

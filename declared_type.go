@@ -118,6 +118,17 @@ func (target typeConstraint) convert(value cty.Value) (cty.Value, bool) {
 	return converted, err == nil
 }
 
+// An unknown value can pass an unsafe cty conversion at plan time
+// and fail once known. A discarded leaf does not affect the converted result.
+func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
+	converted, ok := target.convert(value)
+	if !ok || converted.IsWhollyKnown() {
+		return ok
+	}
+
+	return value.Type().Equals(target.typ.WithoutOptionalAttributesDeep()) || convert.GetConversion(value.Type(), target.typ) != nil
+}
+
 // Keep the before-conversion value with its source. A known failed conversion
 // is a Terraform error; it cannot silently discard a key.
 func (target typeConstraint) check(reader expressionReader, source sourceExpr, report reportIssue) {
@@ -133,13 +144,22 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 	if !ok || value.ContainsMarked() || reader.protectedLookup(source.expr) {
 		// Reconstruct public structure without using a protected value to
 		// decide whether publishing this finding would reveal a conversion error.
-		value = reader.reconstructAlternative(source.expr)
-	} else {
-		source.bound = value
-	}
+		results := reader.reconstructAlternative(source.expr)
+		if len(results.values) == 0 {
+			return
+		}
 
-	if _, valid := target.convert(value); !valid {
-		return
+		for _, possible := range results.values {
+			if !target.acceptsAlternative(possible) {
+				return
+			}
+		}
+	} else {
+		if _, valid := target.convert(value); !valid {
+			return
+		}
+
+		source.bound = value
 	}
 
 	reader.checkType(source, target.typ, report)
