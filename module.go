@@ -69,7 +69,7 @@ type (
 		dir       string
 		files     map[string]*hcl.File
 		locals    hcl.Attributes
-		variables map[string]cty.ValueMarks
+		variables map[string]cty.Value
 		resources map[resourceName]resourceConfig
 		providers map[string]providerSource
 	}
@@ -109,7 +109,7 @@ func readModule(runner tflint.Runner) (module, error) {
 	mod := module{
 		files:     files,
 		locals:    hcl.Attributes{},
-		variables: map[string]cty.ValueMarks{},
+		variables: map[string]cty.Value{},
 		resources: make(map[resourceName]resourceConfig),
 		providers: make(map[string]providerSource),
 	}
@@ -174,29 +174,45 @@ func moduleFileOrder(files map[string]*hcl.File) []string {
 	return append(primary, overrides...)
 }
 
-// A decoded JSON interpolation may have no independently evaluable source
-// range. Preserve the input's declared protection even for an unknown value.
+// The declaration supplies a public type and any marks even when TFLint
+// withholds the value. Overrides replace each supplied argument separately.
 func (m module) addVariable(block *hcl.Block) {
 	name := block.Labels[0]
-	if m.variables[name] == nil {
-		m.variables[name] = cty.ValueMarks{}
+
+	input, declared := m.variables[name]
+	if !declared {
+		input = cty.DynamicVal
 	}
 
-	content, _, _ := block.Body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{
-		{Name: "sensitive"}, {Name: "ephemeral"},
-	}})
+	attrs := blockAttributes(block, "type", "sensitive", "ephemeral")
+	typ := input.Type()
+
+	if attr := attrs["type"]; attr != nil {
+		typ = constraintOf(attr).typ
+		if typ == cty.NilType {
+			typ = cty.DynamicPseudoType
+		}
+	}
+
+	protection := input.Marks()
+	if protection == nil {
+		protection = cty.ValueMarks{}
+	}
+
 	for flag, mark := range map[string]any{"sensitive": marks.Sensitive, "ephemeral": marks.Ephemeral} {
-		if attr := content.Attributes[flag]; attr != nil {
+		if attr := attrs[flag]; attr != nil {
 			var enabled bool
 
 			diags := gohcl.DecodeExpression(attr.Expr, nil, &enabled)
 			if !diags.HasErrors() && !enabled {
-				delete(m.variables[name], mark)
+				delete(protection, mark)
 			} else {
-				m.variables[name][mark] = struct{}{}
+				protection[mark] = struct{}{}
 			}
 		}
 	}
+
+	m.variables[name] = cty.UnknownVal(typ.WithoutOptionalAttributesDeep()).WithMarks(protection)
 }
 
 func (m module) addRequiredProviders(runner tflint.Runner, body hcl.Body) error {

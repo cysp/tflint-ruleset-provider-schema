@@ -100,9 +100,7 @@ func (layout *blockLayout) check(bodies []hcl.Body, reader expressionReader, sco
 	attrs, blocks := layout.effectiveBody(bodies)
 
 	reader.eval = scope.evaluate
-	if _, shadowed := scope.iterators["local"]; shadowed {
-		reader.locals = nil
-	}
+	reader = reader.shadowedBy(scope.iterators)
 
 	for name, attr := range attrs {
 		source := sourceExpr{expr: attr.Expr}

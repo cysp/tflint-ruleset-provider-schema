@@ -24,7 +24,7 @@ type evaluationScope struct {
 	files                map[string]*hcl.File
 	deferredLocals       map[string]bool
 	locals               hcl.Attributes
-	variables            map[string]cty.ValueMarks
+	variables            map[string]cty.Value
 	iterators            map[string]cty.Value
 	unbound              bool // the enclosing expansion could have sampled or disclosed a selector
 }
@@ -69,7 +69,31 @@ func moduleScope(runner tflint.Runner, mod module) evaluationScope {
 }
 
 func (scope evaluationScope) reader() expressionReader {
-	return expressionReader{requireValueEvidence: scope.requireValueEvidence, eval: scope.evaluate, moduleEval: scope.evaluate, files: scope.files, locals: scope.locals, resolved: map[string]shape{}}
+	return expressionReader{requireValueEvidence: scope.requireValueEvidence, eval: scope.evaluate, module: &scope, variables: scope.variables, files: scope.files, locals: scope.locals, resolved: map[string]shape{}}
+}
+
+// Local definitions see the original module namespaces even when their use
+// is nested inside an iterator called var or local.
+func (reader expressionReader) inModule() expressionReader {
+	if reader.module != nil {
+		reader.eval = reader.module.evaluate
+		reader.locals = reader.module.locals
+		reader.variables = reader.module.variables
+	}
+
+	return reader
+}
+
+func (reader expressionReader) shadowedBy(iterators map[string]cty.Value) expressionReader {
+	if _, shadowed := iterators["local"]; shadowed {
+		reader.locals = nil
+	}
+
+	if _, shadowed := iterators["var"]; shadowed {
+		reader.variables = nil
+	}
+
+	return reader
 }
 
 func (scope evaluationScope) withIterator(name string, value cty.Value) evaluationScope {
@@ -209,8 +233,8 @@ func (scope evaluationScope) moduleMember(ref hcl.Traversal, attr string) (cty.V
 
 	span := ref.SourceRange()
 	if ref.RootName() == "var" && strings.HasSuffix(span.Filename, ".json") {
-		if protected, declared := scope.variables[attr]; declared {
-			return cty.DynamicVal.WithMarks(protected), true
+		if input, declared := scope.variables[attr]; declared {
+			return cty.DynamicVal.WithMarks(input.Marks()), true
 		}
 	}
 
@@ -329,7 +353,7 @@ func (source sourceExpr) iterationValue(reader expressionReader, unknown cty.Val
 		return reader.alternativeValue(source.expr)
 	}
 
-	if partial := reader.reconstructAlternative(source.expr); partial.IsKnown() {
+	if partial := reader.reconstructAlternative(source.expr).value(); partial.IsKnown() {
 		return partial
 	}
 

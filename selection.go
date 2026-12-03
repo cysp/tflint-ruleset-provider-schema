@@ -80,53 +80,87 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	return value, ok
 }
 
-// try returns the first argument that evaluates successfully, without a
-// conditional's type unification. A protected conversion failure can change
-// that winner. Include every possible result up to a known public success.
-func (reader expressionReader) protectedTry(expr *hclsyntax.FunctionCallExpr) shape {
-	var choices []sourceExpr
+// try returns the first successful argument. A protected input can change
+// which arguments fail, so only public evidence can exclude an alternative.
+func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	var results alternativeResults
 
-	for _, arg := range expr.Args {
-		value, public := reader.alternative(arg)
-		choices = append(choices, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, arg.Range())}})
+	for _, arg := range call.Args {
+		if reader.evaluationEvidence(arg) == evaluationError {
+			continue
+		}
 
-		if public && value.IsWhollyKnown() {
+		arm := reader.alternative(arg)
+		results.values = append(results.values, arm.values...)
+
+		if arm.guaranteed {
+			results.guaranteed = true
+
 			break
 		}
 	}
 
-	result := reader.commonShape(choices, expr.Range())
+	return results
+}
+
+// values contains the public evidence for each possible result. guaranteed
+// means public evidence establishes that evaluation produces a value.
+type alternativeResults struct {
+	values     []cty.Value
+	guaranteed bool
+}
+
+func singleResult(value cty.Value, guaranteed bool) alternativeResults {
+	return alternativeResults{values: []cty.Value{value}, guaranteed: guaranteed}
+}
+
+// A containing expression can use one value directly. Keep multiple possible
+// results opaque when the containing operation cannot be applied to each one.
+func (results alternativeResults) value() cty.Value {
+	if len(results.values) == 1 {
+		return results.values[0]
+	}
+
+	return cty.DynamicVal
+}
+
+func (reader expressionReader) protectedTry(call *hclsyntax.FunctionCallExpr) shape {
+	results := reader.tryResults(call)
+	if !results.guaranteed {
+		return shape{restricted: true}
+	}
+
+	span := call.Range()
+	choices := make([]sourceExpr, 0, len(results.values))
+
+	for _, value := range results.values {
+		choices = append(choices, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
+	}
+
+	result := reader.commonShape(choices, span)
 	result.restricted = true
 
 	return result
 }
 
-// Reading an unselected arm can itself fail on a protected input. Reconstruct
-// literal containers without evaluating protected leaves. Other functions can
-// contribute their real result when all their dependencies are public.
 func (reader expressionReader) alternativeValue(expr hcl.Expression) cty.Value {
-	value, _ := reader.alternative(expr)
-
-	return value
+	return reader.alternative(expr).value()
 }
 
-// Only successful public evaluation can rule out later try arguments. An
-// object's final values can be known even if an overwritten expression fails.
-func (reader expressionReader) alternative(expr hcl.Expression) (cty.Value, bool) {
+func (reader expressionReader) alternative(expr hcl.Expression) alternativeResults {
 	marked, unavailable := reader.inputProtection(expr)
 	if !marked && !unavailable && !reader.protectedLookup(expr) {
 		if value, ok := reader.value(expr); ok && value.Type() != cty.DynamicPseudoType {
-			return value, true
+			return singleResult(value, value.IsWhollyKnown())
 		}
 	}
 
-	return reader.reconstructAlternative(expr), false
+	return reader.reconstructAlternative(expr)
 }
 
-func (reader expressionReader) reconstructAlternative(expr hcl.Expression) cty.Value {
+func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alternativeResults {
 	if hcljson.IsJSONExpression(expr) {
 		if template, ok := reader.decodedTemplate(expr.Range()); ok && template != nil {
-			// A JSON string denotes a local value only inside an interpolation.
 			expr = template
 		}
 	}
@@ -134,58 +168,102 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) cty.V
 	expr = unwrapValue(expr)
 
 	if ref, ok := expr.(*hclsyntax.ScopeTraversalExpr); ok {
-		return reader.partialLocal(ref.Traversal)
+		return reader.referenceAlternatives(ref)
 	}
 
 	pairs, diags := hcl.ExprMap(expr)
 	if !diags.HasErrors() {
 		members := make(map[string]cty.Value, len(pairs))
+		guaranteed := true
+
 		for _, pair := range pairs {
 			name, ok := literalKey(pair.Key)
 			if !ok {
-				return cty.DynamicVal
+				return singleResult(cty.DynamicVal, false)
 			}
 
-			members[name] = reader.alternativeValue(pair.Value)
+			child := reader.alternative(pair.Value)
+			members[name] = child.value()
+			guaranteed = guaranteed && child.guaranteed
 		}
 
-		return cty.ObjectVal(members)
+		return singleResult(cty.ObjectVal(members), guaranteed)
 	}
 
 	list, diags := hcl.ExprList(expr)
 	if !diags.HasErrors() {
 		elements := make([]cty.Value, len(list))
+		guaranteed := true
+
 		for i, elem := range list {
-			elements[i] = reader.alternativeValue(elem)
+			child := reader.alternative(elem)
+			elements[i] = child.value()
+			guaranteed = guaranteed && child.guaranteed
 		}
 
-		return cty.TupleVal(elements)
+		return singleResult(cty.TupleVal(elements), guaranteed)
 	}
 
-	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok && strings.TrimPrefix(call.Name, "core::") == "tomap" && len(call.Args) == 1 && !call.ExpandFinal {
-		// tomap preserves the input's keys and converts the element values.
-		value, err := convert.Convert(reader.alternativeValue(call.Args[0]), cty.Map(cty.DynamicPseudoType))
-		if err == nil {
-			return value
-		}
+	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok && !call.ExpandFinal {
+		return reader.functionAlternatives(call)
 	}
 
-	return cty.DynamicVal
+	return singleResult(cty.DynamicVal, false)
 }
 
-func (reader expressionReader) partialLocal(ref hcl.Traversal) cty.Value {
-	if len(ref) < 2 || ref.RootName() != "local" {
-		return cty.DynamicVal
+func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	switch strings.TrimPrefix(call.Name, "core::") {
+	case "try":
+		return reader.tryResults(call)
+	case "sensitive":
+		if len(call.Args) == 1 {
+			// Marking a successful argument cannot fail. Its contents stay opaque.
+			arg := reader.alternative(call.Args[0])
+			opaque := cty.UnknownVal(arg.value().Type()).Mark(marks.Sensitive)
+
+			return singleResult(opaque, arg.guaranteed)
+		}
+	case "tomap":
+		if len(call.Args) == 1 {
+			value, err := convert.Convert(reader.alternativeValue(call.Args[0]), cty.Map(cty.DynamicPseudoType))
+			if err == nil {
+				// Unknown elements can still fail the common element conversion.
+				return singleResult(value, false)
+			}
+		}
+	}
+
+	return singleResult(cty.DynamicVal, false)
+}
+
+func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraversalExpr) alternativeResults {
+	const bindingSteps = 2 // Terraform namespace and name.
+
+	ref := expr.Traversal
+	if len(ref) < bindingSteps {
+		return singleResult(cty.DynamicVal, false)
 	}
 
 	name, ok := ref[1].(hcl.TraverseAttr)
-	if !ok || reader.locals[name.Name] == nil {
-		return cty.DynamicVal
+	if !ok {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	if ref.RootName() == "var" && len(ref) == bindingSteps {
+		input, declared := reader.variables[name.Name]
+		if _, bound := reader.value(expr); bound && declared {
+			// Reading a declared input succeeds independently of its contents.
+			return singleResult(input.Mark(marks.Sensitive), true)
+		}
+	}
+
+	if ref.RootName() != "local" || reader.locals[name.Name] == nil {
+		return singleResult(cty.DynamicVal, false)
 	}
 
 	definition := reader.locals[name.Name].Expr
 	if reader.active[definition] {
-		return cty.DynamicVal
+		return singleResult(cty.DynamicVal, false)
 	}
 
 	if reader.active == nil {
@@ -195,13 +273,14 @@ func (reader expressionReader) partialLocal(ref hcl.Traversal) cty.Value {
 	reader.active[definition] = true
 	defer delete(reader.active, definition)
 
-	if reader.moduleEval != nil {
-		reader.eval = reader.moduleEval
+	results := reader.inModule().alternative(definition)
+	for i, value := range results.values {
+		child, evidence := traversePublic(value, ref[bindingSteps:])
+		results.values[i] = child
+		results.guaranteed = results.guaranteed && evidence == possibleValue
 	}
 
-	value, _ := ref[2:].TraverseRel(reader.alternativeValue(definition))
-
-	return value
+	return results
 }
 
 func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.Range) shape {

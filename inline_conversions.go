@@ -260,9 +260,7 @@ func effectiveInlineFields(layers hcl.Blocks) map[string][]inlineField {
 
 func inspectFields(fields map[string][]inlineField, scope evaluationScope, reader expressionReader, report reportIssue) {
 	reader.eval = scope.evaluate
-	if _, shadow := scope.iterators["local"]; shadow {
-		reader.locals = nil
-	}
+	reader = reader.shadowedBy(scope.iterators)
 
 	for _, parts := range fields {
 		for _, part := range parts {

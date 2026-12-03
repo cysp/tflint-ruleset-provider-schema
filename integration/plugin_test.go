@@ -40,6 +40,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("escaped conversion", testEscapedConversion)
 	t.Run("conversion failures", testConversionFailures)
 	t.Run("try fallback", testTryFallback)
+	t.Run("protected try results", testTryResults)
 	t.Run("provider iterator values", testProviderIteratorValues)
 	t.Run("module", testModule)
 	t.Run("uninitialized", testUninitialized)

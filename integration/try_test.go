@@ -76,3 +76,53 @@ func testTryFallback(t *testing.T) {
 		})
 	}
 }
+
+func testTryResults(t *testing.T) {
+	t.Helper()
+
+	root := fixture(t, "try_results")
+	enableConversions(t, root, "")
+
+	const extra = `"extra".`
+
+	for _, declared := range []string{"invalid", "123"} {
+		t.Setenv("TF_VAR_declared", declared)
+
+		want := []finding{
+			{"try_results/main.tf:20,11-101", extra},
+			{"try_results/main.tf:36,15-97", extra},
+			{"try_results/main.tf:48,11-67", extra},
+			{"try_results/main.tf:71,15-88", extra},
+		}
+
+		var selected float64
+		if declared == "123" {
+			selected = 123
+
+			want = append(want, finding{"try_results/main.tf:25,27-41", extra})
+		}
+
+		for _, private := range []string{"invalid", "true"} {
+			t.Setenv("TF_VAR_private_text", private)
+			checkFindings(t, root, conversionRule, "warning", "The declared object type", want)
+
+			plan := terraformPlan(t, root)
+			checkOutput(t, plan, "unreachable_tail", map[string]any{"flag": true})
+			checkOutput(t, plan, "selected", selected)
+			checkOutput(t, plan, "common_key", map[string]any{"flag": false})
+			checkOutput(t, plan, "fallible_last", private == "true")
+			checkOutput(t, plan, "declared_input", map[string]any{"flag": false})
+			checkOutput(t, plan, "private_member", map[string]any{"flag": private == "true"})
+			checkOutput(t, plan, "shadowed_input", []any{map[string]any{"flag": private == "true"}})
+			checkOutput(t, plan, "private_conversion", private == "true")
+			checkOutput(t, plan, "private_string", map[string]any{"declared": private})
+
+			var choice float64
+			if private == "true" {
+				choice = 123
+			}
+
+			checkOutput(t, plan, "one_invalid_choice", choice)
+		}
+	}
+}

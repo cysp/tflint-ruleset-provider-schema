@@ -77,7 +77,8 @@ func (s shape) child(source sourceExpr) sourceExpr {
 type expressionReader struct {
 	requireValueEvidence bool
 	eval                 func(hcl.Expression) (cty.Value, bool)
-	moduleEval           func(hcl.Expression) (cty.Value, bool)
+	module               *evaluationScope
+	variables            map[string]cty.Value
 	files                map[string]*hcl.File
 	locals               hcl.Attributes
 	resolved             map[string]shape
@@ -312,10 +313,7 @@ func (reader expressionReader) local(expr *hclsyntax.ScopeTraversalExpr) shape {
 		// An alias or merge may refer back to a local still being resolved.
 		reader.resolved[name.Name] = shape{}
 
-		moduleReader := reader
-		if reader.moduleEval != nil {
-			moduleReader.eval = reader.moduleEval
-		}
+		moduleReader := reader.inModule()
 
 		value = moduleReader.read(sourceExpr{expr: reader.locals[name.Name].Expr, scope: &moduleReader})
 		reader.resolved[name.Name] = value

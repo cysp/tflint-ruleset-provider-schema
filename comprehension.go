@@ -165,9 +165,7 @@ func (reader expressionReader) inIteration(loop *hclsyntax.ForExpr, variables ma
 
 		return scope.evaluate(expr)
 	}
-	if _, shadowed := variables["local"]; shadowed {
-		reader.locals = nil
-	}
+	reader = reader.shadowedBy(variables)
 
 	return reader
 }

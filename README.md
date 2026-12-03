@@ -117,8 +117,9 @@ by a comprehension, leaves the key eligible for a finding.
 When a `try` argument accesses a missing member of a known public object,
 the rule can report a surplus key in the selected fallback. A protected value
 under a different key leaves the missing member public. If a protected
-input can make a `try` argument fail, a finding must hold for
-each result that `try` could return.
+input can make an argument fail, the rule checks keys shared by every
+reachable result. An argument after a guaranteed success cannot affect
+the finding. When every reachable argument could fail, the rule skips the call.
 
 When all keys are known, the rule suggests a close spelling if exactly one of
 the nearest schema names is writable and absent. If multiple surplus keys would
@@ -212,7 +213,11 @@ A similar limit applies inside repeated resources. For example, in
 resource argument while the decoded object and its original keys remain
 unavailable. In a `try` expression, the rule follows a fallback when it can
 establish that the preceding argument failed. If TFLint cannot evaluate an
-operation and the cause is unknown, the fallback may go unchecked.
+operation and the cause is unknown, the fallback may go unchecked. When a
+protected input can select between objects, each possible object must also
+be compatible with the declared type. For example, a protected string
+whose contents determine whether it converts to a number can leave a
+conversion unchecked.
 
 Some functions, such as `uuid()`, produce their value at apply time. A
 literal key beside `uuid()` can still be checked. When an operand combines
