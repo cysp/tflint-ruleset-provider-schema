@@ -32,6 +32,9 @@ func testTryFallback(t *testing.T) {
 		{"missing", `local.visibility["status"]`, "", true, false},
 		{"computed index", `local.visibility[lower("STATUS")]`, "", true, false},
 		{"literal", `({ title = { disabled = true }, other = sensitive({}) })["status"]`, "", true, false},
+		{"computed constructor key", `({ (lower("TITLE")) = { disabled = true }, other = sensitive({}) })["status"]`, "", true, false},
+		{"expanded merge", `merge([local.visibility, {}]...)["status"]`, "", true, false},
+		{"comprehension", `({ for k, v in local.visibility : k => v })["status"]`, "", true, false},
 		{"merge", `merge(local.visibility, {})["status"]`, "", true, false},
 		{"nested", `[local.visibility][0]["status"]`, "", true, false},
 		{"present", `local.visibility[lower("TITLE")]`, "", false, true},
@@ -40,6 +43,13 @@ func testTryFallback(t *testing.T) {
 		{"private key present", `local.visibility[lower(var.private_key)]`, "title", false, true},
 		{"private collection missing", `local.private_visibility[lower("TITLE")]`, "status", false, false},
 		{"private collection present", `local.private_visibility[lower("TITLE")]`, "title", false, true},
+		{"private constructor missing", `({ (var.private_key) = { disabled = true }, other = sensitive({}) })["status"]`, "title", false, false},
+		{"private constructor present", `({ (var.private_key) = { disabled = true }, other = sensitive({}) })["status"]`, "status", false, true},
+		{"unknown constructor", `({ (terraform_data.pending.id) = { disabled = true }, other = sensitive({}) })["status"]`, "", false, false},
+		{"protected expansion missing", `merge({}, [local.private_visibility]...)["title"]`, "status", false, false},
+		{"protected expansion present", `merge({}, [local.private_visibility]...)["title"]`, "title", false, true},
+		{"private filter missing", `({ for k, v in local.visibility : k => v if k == var.private_key })["title"]`, "status", false, false},
+		{"private filter present", `({ for k, v in local.visibility : k => v if k == var.private_key })["title"]`, "title", false, true},
 		{"corrected", `merge(local.visibility, {})["status"]`, "", false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -56,7 +66,7 @@ func testTryFallback(t *testing.T) {
 
 			plan := terraformPlan(t, root)
 
-			if test.name == "unknown" {
+			if strings.HasPrefix(test.name, "unknown") {
 				for _, name := range []string{"provider_disabled", "declared", "explicit"} {
 					output := plan.OutputChanges[name]
 					if output == nil || output.AfterUnknown != true {
