@@ -26,18 +26,30 @@ func testTryFallback(t *testing.T) {
 
 	template := string(read(t, path))
 	for _, test := range []struct {
-		name, key string
-		corrected bool
+		name, operand, privateKey string
+		finding, disabled         bool
 	}{
-		{"missing", `"status"`, false},
-		{"present", `"title"`, false},
-		{"unknown", "terraform_data.pending.id", false},
-		{"corrected", `"status"`, true},
+		{"missing", `local.visibility["status"]`, "", true, false},
+		{"computed index", `local.visibility[lower("STATUS")]`, "", true, false},
+		{"literal", `({ title = { disabled = true }, other = sensitive({}) })["status"]`, "", true, false},
+		{"merge", `merge(local.visibility, {})["status"]`, "", true, false},
+		{"nested", `[local.visibility][0]["status"]`, "", true, false},
+		{"present", `local.visibility[lower("TITLE")]`, "", false, true},
+		{"unknown", `local.visibility[lower(terraform_data.pending.id)]`, "", false, false},
+		{"private key missing", `local.visibility[lower(var.private_key)]`, "status", false, false},
+		{"private key present", `local.visibility[lower(var.private_key)]`, "title", false, true},
+		{"private collection missing", `local.private_visibility[lower("TITLE")]`, "status", false, false},
+		{"private collection present", `local.private_visibility[lower("TITLE")]`, "title", false, true},
+		{"corrected", `merge(local.visibility, {})["status"]`, "", false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			source := strings.ReplaceAll(template, `visibility["status"]`, "visibility["+test.key+"]")
-			if test.corrected {
+			source := strings.ReplaceAll(template, `local.visibility["status"]`, test.operand)
+			if test.name == "corrected" {
 				source = strings.ReplaceAll(source, statusTypo, "disabled")
+			}
+
+			if test.privateKey != "" {
+				t.Setenv("TF_VAR_private_key", test.privateKey)
 			}
 
 			write(t, path, []byte(source))
@@ -52,19 +64,18 @@ func testTryFallback(t *testing.T) {
 					}
 				}
 			} else {
-				disabled := test.corrected || test.name == "present"
-				checkOutput(t, plan, "provider_disabled", disabled)
-				checkOutput(t, plan, "declared", map[string]any{"disabled": disabled})
-				checkOutput(t, plan, "explicit", map[string]any{"disabled": disabled})
+				checkOutput(t, plan, "provider_disabled", test.disabled)
+				checkOutput(t, plan, "declared", map[string]any{"disabled": test.disabled})
+				checkOutput(t, plan, "explicit", map[string]any{"disabled": test.disabled})
 			}
 
 			var providerWant, declaredWant []finding
 
-			if test.name == "missing" {
+			if test.finding {
 				const message = `"` + statusTypo + `". Did you mean "disabled"?`
 
 				providerWant = []finding{{"try/main.tf:26,12-29,4", message}}
-				declaredWant = []finding{{"try/main.tf:36,11-63", message}, {"try/main.tf:40,53-61", message}}
+				declaredWant = []finding{{"try/main.tf:39,11-42,4", message}, {"try/main.tf:49,15-23", message}}
 			}
 
 			write(t, config, provider)
@@ -93,6 +104,7 @@ func testTryResults(t *testing.T) {
 			{"try_results/main.tf:36,15-97", extra},
 			{"try_results/main.tf:48,11-67", extra},
 			{"try_results/main.tf:71,15-88", extra},
+			{"try_results/main.tf:92,11-72", extra},
 		}
 
 		var selected float64
@@ -112,6 +124,12 @@ func testTryResults(t *testing.T) {
 			checkOutput(t, plan, "common_key", map[string]any{"flag": false})
 			checkOutput(t, plan, "fallible_last", private == "true")
 			checkOutput(t, plan, "declared_input", map[string]any{"flag": false})
+			checkOutput(t, plan, "public_member", map[string]any{"flag": true})
+
+			for _, name := range []string{"private_index", "private_membership", "fallible_sibling"} {
+				checkOutput(t, plan, name, map[string]any{"flag": private == "true"})
+			}
+
 			checkOutput(t, plan, "private_member", map[string]any{"flag": private == "true"})
 			checkOutput(t, plan, "shadowed_input", []any{map[string]any{"flag": private == "true"}})
 			checkOutput(t, plan, "private_conversion", private == "true")

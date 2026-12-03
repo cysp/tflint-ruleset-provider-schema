@@ -121,9 +121,17 @@ func traversePublic(value cty.Value, steps hcl.Traversal) (cty.Value, evaluation
 }
 
 func (reader expressionReader) nativeEvaluation(expr hcl.Expression, hostBound bool) evaluationEvidence {
-	if ref, traversal := expr.(*hclsyntax.ScopeTraversalExpr); traversal && !hostBound &&
-		reader.publicTraversalError(ref.Traversal) && !reader.protectedLookup(ref) {
-		return evaluationError
+	if !hostBound {
+		switch part := expr.(type) {
+		case *hclsyntax.ScopeTraversalExpr:
+			if reader.publicTraversalError(part.Traversal) && !reader.protectedLookup(part) {
+				return evaluationError
+			}
+		case *hclsyntax.RelativeTraversalExpr, *hclsyntax.IndexExpr:
+			if len(reader.reconstructAlternative(expr).values) == 0 {
+				return evaluationError
+			}
+		}
 	}
 
 	node, native := expr.(hclsyntax.Node)

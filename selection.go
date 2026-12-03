@@ -12,6 +12,7 @@ import (
 	"github.com/terraform-linters/tflint-plugin-sdk/terraform/lang/marks"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 func (reader expressionReader) traverse(source shape, steps hcl.Traversal, span hcl.Range) shape {
@@ -167,8 +168,13 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 
 	expr = unwrapValue(expr)
 
-	if ref, ok := expr.(*hclsyntax.ScopeTraversalExpr); ok {
-		return reader.referenceAlternatives(ref)
+	switch part := expr.(type) {
+	case *hclsyntax.ScopeTraversalExpr:
+		return reader.referenceAlternatives(part)
+	case *hclsyntax.RelativeTraversalExpr:
+		return reader.alternative(part.Source).traverse(part.Traversal)
+	case *hclsyntax.IndexExpr:
+		return reader.indexAlternatives(part)
 	}
 
 	pairs, diags := hcl.ExprMap(expr)
@@ -183,6 +189,10 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 			}
 
 			child := reader.alternative(pair.Value)
+			if len(child.values) == 0 {
+				return child
+			}
+
 			members[name] = child.value()
 			guaranteed = guaranteed && child.guaranteed
 		}
@@ -197,6 +207,10 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 
 		for i, elem := range list {
 			child := reader.alternative(elem)
+			if len(child.values) == 0 {
+				return child
+			}
+
 			elements[i] = child.value()
 			guaranteed = guaranteed && child.guaranteed
 		}
@@ -211,10 +225,47 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	return singleResult(cty.DynamicVal, false)
 }
 
+func (reader expressionReader) indexAlternatives(expr *hclsyntax.IndexExpr) alternativeResults {
+	key := reader.alternative(expr.Key)
+	if len(key.values) == 0 {
+		return key
+	}
+
+	collection := reader.alternative(expr.Collection)
+	if len(collection.values) == 0 {
+		return collection
+	}
+
+	value := key.value()
+	if !key.guaranteed || !value.IsKnown() || value.ContainsMarked() {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	return collection.traverse(hcl.Traversal{hcl.TraverseIndex{Key: value, SrcRange: expr.BracketRange}})
+}
+
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
 	switch strings.TrimPrefix(call.Name, "core::") {
 	case "try":
 		return reader.tryResults(call)
+	case "merge":
+		args := make([]cty.Value, len(call.Args))
+		guaranteed := true
+
+		for i, arg := range call.Args {
+			input := reader.alternative(arg)
+			if len(input.values) == 0 {
+				return input
+			}
+
+			args[i] = input.value()
+			guaranteed = guaranteed && input.guaranteed && args[i].IsKnown() && !args[i].IsMarked()
+		}
+
+		value, err := stdlib.MergeFunc.Call(args)
+		if err == nil {
+			return singleResult(value, guaranteed)
+		}
 	case "sensitive":
 		if len(call.Args) == 1 {
 			// Marking a successful argument cannot fail. Its contents stay opaque.
@@ -273,14 +324,28 @@ func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraver
 	reader.active[definition] = true
 	defer delete(reader.active, definition)
 
-	results := reader.inModule().alternative(definition)
-	for i, value := range results.values {
-		child, evidence := traversePublic(value, ref[bindingSteps:])
-		results.values[i] = child
-		results.guaranteed = results.guaranteed && evidence == possibleValue
+	return reader.inModule().alternative(definition).traverse(ref[bindingSteps:])
+}
+
+// A step may succeed, always fail, or depend on an unknown or protected
+// container. Only a proven failure removes a possible result.
+func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResults {
+	if len(steps) == 0 {
+		return results
 	}
 
-	return results
+	selected := alternativeResults{guaranteed: results.guaranteed}
+
+	for _, value := range results.values {
+		child, evidence := traversePublic(value, steps)
+		selected.guaranteed = selected.guaranteed && evidence == possibleValue
+
+		if evidence != evaluationError {
+			selected.values = append(selected.values, child)
+		}
+	}
+
+	return selected
 }
 
 func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.Range) shape {
