@@ -99,8 +99,9 @@ Terraform's legacy block syntax for eligible list or set attributes.
 
 The rule uses TFLint's expanded argument values for expressions such as
 `jsondecode(each.value)`. TFLint 0.66 expands resources before merging override
-files. For a resource with an override, the rule checks the effective declaration
-and its iterators directly. This can leave a function of an iterator unresolved.
+files. The rule uses an expanded value when its source and instance still match
+the effective declaration. If an override replaces the repetition or TFLint
+withholds an argument, a function of an iterator can remain unresolved.
 
 In native HCL, the diagnostic points to the inline key, the reference supplying
 it, or the consuming expression when evaluation alone reveals the key. For an

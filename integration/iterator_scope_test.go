@@ -61,3 +61,33 @@ func testIteratorScope(t *testing.T, root string) {
 		checkLint(t, root, []finding{shadowed, {"iterator-scope/main.tf:22,25-73", `"filed". Did you mean "field"?`}})
 	})
 }
+
+const galleryTypo = "ommitted" //nolint:misspell // The authored key from the gallery fixture.
+
+func testProviderIteratorValues(t *testing.T) {
+	t.Helper()
+	root := fixture(t, filepath.Join("contentful", "iterators"))
+	lock := ".terraform.lock.hcl"
+	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "contentful", lock)))
+	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
+
+	for _, corrected := range []bool{false, true} {
+		var want []finding
+
+		if corrected {
+			for _, name := range []string{"main.tf", "escaped.tf"} {
+				path := filepath.Join(root, name)
+				write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), galleryTypo, "omitted")))
+			}
+		} else {
+			message := `"` + galleryTypo + `". Did you mean "omitted"?`
+			want = []finding{{"iterators/main.tf:26,12-29,11", message}, {"iterators/main.tf:43,21-96", message}, {"iterators/escaped.tf:17,14-113", message}}
+		}
+
+		instances := map[string]any{"article": corrected, "author": true}
+		plan := terraformPlan(t, root)
+		checkOutput(t, plan, "escaped", map[string]any{"a": true, "b": corrected})
+		checkOutput(t, plan, "omitted", map[string]any{"concat": instances, "selected": instances})
+		checkLint(t, root, want)
+	}
+}

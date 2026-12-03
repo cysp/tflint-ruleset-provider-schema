@@ -197,7 +197,9 @@ func (scope evaluationScope) moduleMember(ref hcl.Traversal, attr string) (cty.V
 	return scope.module(&hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: span})
 }
 
-func (resource resourceConfig) instances(scope evaluationScope, reader expressionReader) iter.Seq[evaluationScope] {
+func (resource repetition) instances(scope evaluationScope, reader expressionReader) iter.Seq[evaluationScope] {
+	resource = resource.effective()
+
 	return func(yield func(evaluationScope) bool) {
 		switch {
 		case resource.count != nil && resource.forEach != nil:
