@@ -26,33 +26,15 @@ func (reader expressionReader) dependsOnRecovery(expr hcl.Expression, seen map[s
 		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.dependsOnRecovery(child, seen) })
 	}
 
-	node, ok := expr.(hclsyntax.Node)
+	native, ok := expr.(hclsyntax.Expression)
 	if !ok {
 		return false
 	}
 
-	folded := false
-	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
-		call, ok := child.(*hclsyntax.FunctionCallExpr)
-		if !folded && ok && !call.ExpandFinal {
-			folded = reader.foldedCatch(call)
-		}
-
-		return nil
-	})
-
-	if !folded {
-		for _, ref := range expr.Variables() {
-			name, local := reader.localAttribute(ref)
-			if local != nil && !seen[name] && reader.localRecovery(name, local, seen) && !reader.fixedRecoveryChild(ref) {
-				folded = true
-
-				break
-			}
-		}
-	}
-
-	if !folded {
+	// A catch inside a comprehension can reference an iterator whose
+	// name also exists in module scope. Only the free inputs of the
+	// enclosing expression can vary between its concrete evaluations.
+	if !reader.usesRecovery(native, seen) || !reader.unresolvedInputs(expr, map[string]bool{}) {
 		return false
 	}
 
@@ -72,6 +54,31 @@ func (reader expressionReader) dependsOnRecovery(expr hcl.Expression, seen map[s
 	}
 
 	return true
+}
+
+func (reader expressionReader) usesRecovery(expr hclsyntax.Expression, seen map[string]bool) bool {
+	folded := false
+	_ = hclsyntax.VisitAll(expr, func(child hclsyntax.Node) hcl.Diagnostics {
+		call, ok := child.(*hclsyntax.FunctionCallExpr)
+		if !folded && ok && !call.ExpandFinal {
+			folded = reader.foldedCatch(call)
+		}
+
+		return nil
+	})
+
+	if !folded {
+		for _, ref := range expr.Variables() {
+			name, local := reader.localAttribute(ref)
+			if local != nil && !seen[name] && reader.localRecovery(name, local, seen) && !reader.fixedRecoveryChild(ref) {
+				folded = true
+
+				break
+			}
+		}
+	}
+
+	return folded
 }
 
 // The full constructor must succeed. Its fixed child can retain one value

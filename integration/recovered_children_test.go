@@ -77,6 +77,7 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 		{file + zipRange, hint},
 		{file + "178,30-39", hint},
 		{file + "179,39-48", hint},
+		{file + "211,15-169", hint},
 	}
 
 	if binding != "" {
@@ -146,9 +147,10 @@ func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaire
 
 	checkOutput(t, plan, "unavailable_calls", map[string]any{
 		"invalid": healthy, "masked": healthy, "can": healthy, "ascii": healthy, "erased": healthy,
-		"mixed":  mixed,
-		"usable": map[string]any{"id": "bad", "disabled": repaired},
-		"valid":  map[string]any{"id": token, "disabled": repaired},
+		"lexical": map[string]any{"id": "bad", "disabled": repaired},
+		"mixed":   mixed,
+		"usable":  map[string]any{"id": "bad", "disabled": repaired},
+		"valid":   map[string]any{"id": token, "disabled": repaired},
 	})
 	checkOutput(t, plan, "length_guard", map[string]any{"disabled": repaired && binding != "null"})
 	checkOutput(t, plan, "can_guard", map[string]any{"disabled": repaired && binding != "null"})
