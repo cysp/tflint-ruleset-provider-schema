@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.10...v0.1.11) (2026-12-04)
+
+
+### Bug fixes
+
+* skip conversions in declarations with a proven empty repetition ([d4d516a](https://github.com/cysp/tflint-ruleset-provider-schema/commit/d4d516a46280d4d3eb232b7eaf135f85d6ef4185))
+
 ## [0.1.10](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.9...v0.1.10) (2026-12-04)
 
 
