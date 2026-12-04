@@ -1,6 +1,6 @@
+# A null guard can fail even though the same row survives either Boolean value.
 variable "pick" {
-  type     = bool
-  nullable = false
+  type = bool
 }
 variable "hidden" {
   type      = bool

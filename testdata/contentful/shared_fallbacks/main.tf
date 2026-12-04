@@ -9,9 +9,9 @@ terraform {
 
 provider "contentful" { access_token = "placeholder" }
 
+# Both Boolean values select the same bad row. Null can still reach a fallback.
 variable "pick" {
-  type     = bool
-  nullable = false
+  type = bool
 }
 
 variable "private_pick" {

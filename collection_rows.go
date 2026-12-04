@@ -102,11 +102,17 @@ func (input alternativeResults) onlyElement() alternativeResults {
 
 			return child
 		}
-	} else if value := input.value(); knownCollection(value) && (value.Type().IsTupleType() || value.Type().IsListType()) && value.LengthInt() == 1 {
-		return input.traverse(hcl.Traversal{hcl.TraverseIndex{Key: cty.Zero}})
+
+		return singleResult(cty.DynamicVal, false)
 	}
 
-	return singleResult(cty.DynamicVal, false)
+	for _, value := range input.values {
+		if !knownCollection(value) || (!value.Type().IsTupleType() && !value.Type().IsListType()) || value.LengthInt() != 1 {
+			return singleResult(cty.DynamicVal, false)
+		}
+	}
+
+	return input.traverse(hcl.Traversal{hcl.TraverseIndex{Key: cty.Zero}})
 }
 
 func (input alternativeResults) conversionRows() orderedRows {
