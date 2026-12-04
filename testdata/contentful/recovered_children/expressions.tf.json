@@ -1,0 +1,12 @@
+{
+  "output": {
+    "json_selection": {
+      "type": "object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })",
+      "value": "${element([try([local.bad][var.q ? 0 : 0], local.healthy)], 0)}"
+    },
+    "json_without_native_reference": {
+      "type": "object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })",
+      "value": "${element([try([local.bad][var.only_json ? 0 : 0], local.healthy)], 0)}"
+    }
+  }
+}

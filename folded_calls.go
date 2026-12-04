@@ -41,17 +41,58 @@ func (reader expressionReader) dependsOnRecovery(expr hcl.Expression, seen map[s
 		return nil
 	})
 
-	if folded {
-		return true
-	}
+	if !folded {
+		for _, ref := range expr.Variables() {
+			name, local := reader.localAttribute(ref)
+			if local != nil && !seen[name] && reader.localRecovery(local, seen) && !reader.fixedRecoveryChild(ref) {
+				folded = true
 
-	for _, ref := range expr.Variables() {
-		if local := reader.unvisitedLocal(ref, seen); local != nil && reader.localRecovery(local, seen) {
-			return true
+				break
+			}
 		}
 	}
 
-	return false
+	if !folded {
+		return false
+	}
+
+	// An opaque host function still operates on its supplied values. An
+	// unselected sibling inside an argument need not change that argument.
+	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
+		if _, supported := projectionFunctions[call.Name]; !supported {
+			return slices.ContainsFunc(call.Args, func(arg hclsyntax.Expression) bool { return reader.dependsOnRecovery(arg, map[string]bool{}) })
+		}
+	}
+
+	results, supported := reader.booleanOutcomes(expr)
+	if supported && results.guaranteed && len(results.values) == 1 {
+		value, known := reader.hostValue(expr)
+
+		return known && value.IsWhollyKnown() && !value.RawEquals(results.value())
+	}
+
+	return true
+}
+
+// The full constructor must succeed. Its fixed child can retain one value
+// while other children depend on unrelated or recovered inputs.
+func (reader expressionReader) fixedRecoveryChild(ref hcl.Traversal) bool {
+	if len(ref) <= bindingSteps {
+		return false
+	}
+
+	source := &hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: ref.SourceRange()}
+	reader.checkingHost = false
+	selection := reader.referenceAlternatives(source)
+
+	value := selection.value()
+	if !selection.guaranteed || selection.hasChoices() || !value.IsWhollyKnown() || value.ContainsMarked() {
+		return false
+	}
+
+	host, ok := reader.hostValue(source)
+
+	return !ok || !host.IsWhollyKnown() || value.RawEquals(host)
 }
 
 func (reader expressionReader) foldedCatch(call *hclsyntax.FunctionCallExpr) bool {
@@ -61,15 +102,25 @@ func (reader expressionReader) foldedCatch(call *hclsyntax.FunctionCallExpr) boo
 	}
 
 	value, known := reader.hostValue(call)
-	if !known || !value.IsKnown() || !reader.unresolvedInputs(call, map[string]bool{}) {
+	if !reader.unresolvedInputs(call, map[string]bool{}) {
 		return false
 	}
 
 	if name == "can" {
-		return len(call.Args) == 1 && !reader.alternative(call.Args[0]).guaranteed
+		if len(call.Args) != 1 {
+			return false
+		}
+
+		arg := reader.alternative(call.Args[0])
+
+		return len(arg.values) > 0 && !arg.guaranteed
 	}
 
 	results, _ := reader.tryResults(call)
+
+	if !known || !value.IsKnown() {
+		return !results.guaranteed || results.hasChoices()
+	}
 
 	return results.refinesFoldedValue(value)
 }
@@ -83,6 +134,9 @@ type localRecovery struct {
 // comprehension uses them. Cache only that scope.
 func (reader expressionReader) localRecovery(local *hcl.Attribute, seen map[string]bool) bool {
 	if reader.module == nil || reader.module.foldedLocals == nil {
+		seen[local.Name] = true
+		defer delete(seen, local.Name)
+
 		return reader.inModule().dependsOnRecovery(local.Expr, seen)
 	}
 
@@ -136,8 +190,12 @@ func (reader expressionReader) replayFunction(call *hclsyntax.FunctionCallExpr, 
 
 	for i, expr := range call.Args {
 		arg := reader.alternative(expr)
+		if len(arg.values) == 0 {
+			return arg
+		}
+
 		result.guaranteed = result.guaranteed && arg.guaranteed
-		operands[i] = arg.completeValues()
+		operands[i] = arg.replayOperands()
 	}
 
 	calls, supported := combinations(operands)
@@ -161,8 +219,10 @@ func (reader expressionReader) replayFunction(call *hclsyntax.FunctionCallExpr, 
 			continue
 		}
 
-		if !value.IsWhollyKnown() || value.ContainsMarked() {
-			return singleResult(cty.DynamicVal, false)
+		// cty can select a public child even when another child is unknown.
+		// A partial operand cannot certify that every concrete invocation succeeds.
+		for _, arg := range args {
+			result.guaranteed = result.guaranteed && arg.IsWhollyKnown() && !arg.ContainsMarked()
 		}
 
 		if !slices.ContainsFunc(result.values, value.RawEquals) {
@@ -173,19 +233,24 @@ func (reader expressionReader) replayFunction(call *hclsyntax.FunctionCallExpr, 
 	return result
 }
 
-// Rebuild fixed tuple and object constructors from their children. Partial
-// sequence membership, marks and unknown payloads do not supply exact values.
-func (input alternativeResults) completeValues() []cty.Value {
+// Rebuild fixed constructor positions. cty can project a public member
+// without requiring a value for an unrelated unknown or marked payload.
+func (input alternativeResults) replayOperands() []cty.Value {
 	if input.sequence != nil || input.objectRows != nil || input.stringSet != nil {
 		return nil
 	}
 
 	if len(input.children) == 0 {
-		if slices.ContainsFunc(input.values, func(v cty.Value) bool { return !v.IsWhollyKnown() || v.ContainsMarked() }) {
-			return nil
+		values := make([]cty.Value, len(input.values))
+		for i, v := range input.values {
+			if !v.IsWhollyKnown() || v.ContainsMarked() {
+				v, _ = cty.TransformWithTransformer(v, publicReplayOperand{})
+			}
+
+			values[i] = v
 		}
 
-		return input.values
+		return values
 	}
 
 	parent := input.value()
@@ -202,7 +267,7 @@ func (input alternativeResults) completeValues() []cty.Value {
 			part = child
 		}
 
-		parts = append(parts, part.completeValues())
+		parts = append(parts, part.replayOperands())
 		if key.Type() == cty.String {
 			names = append(names, key.AsString())
 		}
@@ -232,3 +297,21 @@ func (input alternativeResults) completeValues() []cty.Value {
 
 	return values
 }
+
+// A host can expose the provisional order of a partially known set. A
+// positional function must receive an unknown set instead. Replace marked
+// subtrees before traversal so their payload cannot influence evaluation.
+type publicReplayOperand struct{}
+
+func (publicReplayOperand) Enter(_ cty.Path, v cty.Value) (cty.Value, error) {
+	if v.IsMarked() {
+		return opaqueValue(v).WithSameMarks(v), nil
+	}
+
+	if partialSet(v) {
+		return cty.UnknownVal(v.Type()), nil
+	}
+
+	return v, nil
+}
+func (publicReplayOperand) Exit(_ cty.Path, v cty.Value) (cty.Value, error) { return v, nil }

@@ -323,9 +323,16 @@ When an unbound input can change which error `try` catches or whether
 For example, if a recovered local can select a healthy row,
 `element([local.row], 0)` cannot establish a discarded key unique to the
 other row. The rule can evaluate pure functions such as `element`, `slice`
-and `zipmap` across complete public operand values. It skips a result that
-requires an unsupported function or more than 32 combinations. Known
-collection lengths can still bound a comparison across the possible rows.
+and `zipmap` across up to 32 combinations of public alternatives. Fixed
+positions can survive an unknown sibling. Known collection lengths can
+also bound a comparison across the possible rows.
+
+For an inline `.tf.json` interpolation, TFLint can evaluate the entire JSON
+string, but the SDK cannot separately evaluate its decoded HCL subexpressions.
+If a nullable variable occurs only inside the interpolation, an unset input
+and a concrete binding can yield the same folded host result. The rule skips
+a finding that depends on distinguishing them. Moving the selection into a
+native `.tf` local makes its variable reference independently evaluable.
 
 An expression can supply the same value whenever it succeeds and still fail
 for another binding. For example, `var.pick ? 0 : 0` fails when `pick` is

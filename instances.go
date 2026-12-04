@@ -4,6 +4,7 @@ import (
 	"iter"
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -24,6 +25,7 @@ type evaluationScope struct {
 	files                map[string]*hcl.File
 	deferredLocals       map[string]bool
 	foldedLocals         map[string]localRecovery
+	nativeVariables      func() map[string]hcl.Traversal
 	locals               hcl.Attributes
 	variables            map[string]cty.Value
 	iterators            map[string]cty.Value
@@ -67,6 +69,25 @@ func moduleScope(runner tflint.Runner, mod module) evaluationScope {
 		variables:      mod.variables,
 		deferredLocals: map[string]bool{},
 		foldedLocals:   map[string]localRecovery{},
+		nativeVariables: sync.OnceValue(func() map[string]hcl.Traversal {
+			refs := map[string]hcl.Traversal{}
+
+			for _, local := range mod.locals {
+				if strings.HasSuffix(local.Expr.Range().Filename, ".json") {
+					continue
+				}
+
+				for _, ref := range local.Expr.Variables() {
+					if len(ref) >= 2 && ref.RootName() == "var" {
+						if name, ok := ref[1].(hcl.TraverseAttr); ok {
+							refs[name.Name] = ref[:2]
+						}
+					}
+				}
+			}
+
+			return refs
+		}),
 	}
 }
 
@@ -239,6 +260,14 @@ func (scope evaluationScope) moduleMember(ref hcl.Traversal, attr string) (cty.V
 
 	span := ref.SourceRange()
 	if ref.RootName() == "var" && strings.HasSuffix(span.Filename, ".json") {
+		// A decoded template's byte range cannot be reparsed by the SDK.
+		// A free reference in a native module local has the same variable binding.
+		if scope.nativeVariables != nil {
+			if source := scope.nativeVariables()[attr]; source != nil {
+				return scope.module(&hclsyntax.ScopeTraversalExpr{Traversal: source, SrcRange: source.SourceRange()})
+			}
+		}
+
 		if input, declared := scope.variables[attr]; declared {
 			return cty.DynamicVal.WithMarks(input.Marks()), true
 		}
