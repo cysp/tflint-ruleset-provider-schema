@@ -193,6 +193,10 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 		return reader.inIteration(loop, bindings).alternative(part)
 	}
 
+	if input.stringSet != nil && input.value().Type().IsSetType() {
+		input.sequence = input.stringSet.rows(false)
+	}
+
 	if input.sequence != nil && loop.KeyExpr == nil {
 		return projectTupleRows(loop, input, operand)
 	}

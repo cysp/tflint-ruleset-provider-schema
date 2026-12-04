@@ -106,6 +106,13 @@ public group. `flatten(values(groups))` visits those groups in key order.
 A partially known set can establish a required row while its iteration order
 is still uncertain. A filter such as `one([for f in fields : f if f.id == "a"])`
 can select a row when it is the only possible match.
+When every possible set member is a known public string, `setunion` retains
+a required member from any operand. `setintersection` requires it in every operand, and
+`setsubtract` requires it on the left and excludes every possible match on
+the right. A comprehension can use those members to select object rows.
+`sort(tolist(...))` also establishes the string order. An optional earlier
+member can still move the row at a fixed index. When a member is protected,
+unresolved, null or requires element coercion, these bounds are unavailable.
 Lists of the same known type also preserve their elements.
 When `concat` could coerce the elements first, the rules need the resulting
 value. Correcting a discarded key can change the number of distinct elements

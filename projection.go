@@ -179,7 +179,9 @@ func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand
 
 	for i, row := range input.sequence {
 		key := cty.UnknownVal(cty.Number).RefineNotNull()
-		if fixed && !row.unordered {
+		if input.value().Type().IsSetType() {
+			key = row.body.value()
+		} else if fixed && !row.unordered {
 			key = cty.NumberIntVal(int64(i))
 		}
 

@@ -262,6 +262,15 @@ func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) sh
 
 func (reader expressionReader) indexed(node *hclsyntax.IndexExpr) shape {
 	key, ok := reader.selectorValue(node.Key)
+	if ok && !key.IsKnown() && !key.IsMarked() {
+		// A fixed prefix can establish a selector while the host still has
+		// an unknown list. An ambiguous or fallible selector stays unknown.
+		selector := reader.alternative(node.Key)
+		if value := selector.value(); selector.guaranteed && value.IsKnown() && !value.IsMarked() {
+			key = value
+		}
+	}
+
 	if ok {
 		source := reader.inspect(node.Collection)
 

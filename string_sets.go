@@ -1,0 +1,206 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+)
+
+// Both bounds contain only public, non-null strings. A name outside possible
+// is absent on every successful evaluation. Neither bound implies an index.
+type stringMembership struct {
+	required cty.ValueSet
+	possible cty.ValueSet
+}
+
+func emptyMembership() stringMembership {
+	return stringMembership{cty.NewValueSet(cty.String), cty.NewValueSet(cty.String)}
+}
+
+func (members stringMembership) combine(other stringMembership, operation string) stringMembership {
+	switch operation {
+	case "setunion":
+		return stringMembership{members.required.Union(other.required), members.possible.Union(other.possible)}
+	case "setintersection":
+		return stringMembership{members.required.Intersection(other.required), members.possible.Intersection(other.possible)}
+	default: // An element survives subtraction only if the other operand cannot contain it.
+		return stringMembership{members.required.Subtract(other.possible), members.possible.Subtract(other.required)}
+	}
+}
+
+func publicString(v cty.Value) bool {
+	return v.Type() == cty.String && v.IsKnown() && !v.IsNull() && !v.IsMarked()
+}
+
+func (input alternativeResults) membership() (stringMembership, bool) {
+	if input.stringSet != nil {
+		return *input.stringSet, true
+	}
+
+	if input.sequence != nil {
+		return rowMembership(input.sequence)
+	}
+
+	bounds := emptyMembership()
+
+	for i, value := range input.values {
+		typ := value.Type()
+		if !knownCollection(value) || !stringCollectionType(typ) {
+			return bounds, false
+		}
+
+		names := cty.NewValueSet(cty.String)
+
+		for _, name := range value.Elements() {
+			if !publicString(name) {
+				return bounds, false
+			}
+
+			names.Add(name)
+			bounds.possible.Add(name)
+		}
+
+		if i == 0 {
+			bounds.required = names
+		} else {
+			bounds.required = bounds.required.Intersection(names)
+		}
+	}
+
+	return bounds, len(input.values) > 0
+}
+
+// Empty typed collections still participate in Terraform's element coercion.
+func stringCollectionType(typ cty.Type) bool {
+	if typ.IsTupleType() {
+		return true
+	}
+
+	return (typ.IsListType() || typ.IsSetType()) && (typ.ElementType() == cty.String || typ.ElementType() == cty.DynamicPseudoType)
+}
+
+// A typed empty operand contributes no members, but its element type must
+// still unify with a string supplied by another operand on every path.
+func emptyUnifiesWithString(value cty.Value) bool {
+	typ := value.Type()
+	if (!typ.IsSetType() && !typ.IsListType()) || !knownCollection(value) || value.LengthInt() != 0 {
+		return false
+	}
+
+	unified, _ := convert.UnifyUnsafe([]cty.Type{cty.String, typ.ElementType()})
+
+	return unified == cty.String
+}
+
+func rowMembership(rows orderedRows) (stringMembership, bool) {
+	bounds := emptyMembership()
+
+	for _, row := range rows {
+		for _, name := range row.body.values {
+			if !publicString(name) {
+				return bounds, false
+			}
+
+			bounds.possible.Add(name)
+		}
+
+		if row.required && len(row.body.values) != 0 {
+			first := row.body.values[0]
+			if !slices.ContainsFunc(row.body.values, func(name cty.Value) bool { return !name.RawEquals(first) }) {
+				bounds.required.Add(first)
+			}
+		}
+	}
+
+	return bounds, true
+}
+
+func (members stringMembership) rows(sorted bool) orderedRows {
+	names := members.possible.Values()
+	slices.SortFunc(names, func(a, b cty.Value) int { return strings.Compare(a.AsString(), b.AsString()) })
+
+	rows := make(orderedRows, 0, len(names))
+	for _, name := range names {
+		rows = append(rows, collectionRow{body: singleResult(name, true), required: members.required.Has(name), unordered: !sorted})
+	}
+
+	return rows
+}
+
+func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	unknown := singleResult(cty.DynamicVal, false)
+
+	name := strings.TrimPrefix(call.Name, "core::")
+	if len(call.Args) == 0 || (name == "setsubtract" && len(call.Args) != 2) || (name == "toset" && len(call.Args) != 1) {
+		return unknown
+	}
+
+	if marked, unavailable := reader.inputProtection(call); marked || unavailable || reader.protectedLookup(call) {
+		return unknown
+	}
+
+	var (
+		members                stringMembership
+		needsString, hasString bool
+	)
+
+	guaranteed := true
+
+	for i, expr := range call.Args {
+		input := reader.alternative(expr)
+		if len(input.values) == 0 {
+			return input
+		}
+
+		operand, valid := input.membership()
+		if !valid {
+			if !emptyUnifiesWithString(input.value()) {
+				return unknown
+			}
+
+			operand = emptyMembership()
+			needsString = true
+		}
+
+		hasString = hasString || operand.required.Length() > 0
+
+		if i == 0 {
+			members = operand
+		} else {
+			members = members.combine(operand, name)
+		}
+
+		guaranteed = guaranteed && input.guaranteed
+	}
+
+	if needsString && !hasString {
+		return unknown
+	}
+
+	result := singleResult(cty.UnknownVal(cty.Set(cty.String)).RefineNotNull(), guaranteed)
+	result.stringSet = &members
+
+	return result
+}
+
+// Preserve uniqueness only for a sequence obtained from a set. Sorting an
+// arbitrary list may retain multiple occurrences of the same string.
+func (reader expressionReader) stringSetList(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	if len(call.Args) != 1 {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	input := reader.alternative(call.Args[0])
+	if input.stringSet == nil {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	result := singleResult(cty.UnknownVal(cty.List(cty.String)).RefineNotNull(), input.guaranteed)
+	result.stringSet = input.stringSet
+	result.sequence = input.stringSet.rows(strings.TrimPrefix(call.Name, "core::") == "sort")
+
+	return result
+}

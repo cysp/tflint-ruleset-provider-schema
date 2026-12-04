@@ -117,6 +117,7 @@ type alternativeResults struct {
 	values     []cty.Value
 	guaranteed bool
 	sequence   orderedRows
+	stringSet  *stringMembership
 	// Values in key order when the exact set of object keys is unknown.
 	objectRows orderedRows
 	// Only children that a single cty value cannot represent need this table.
@@ -131,7 +132,7 @@ func singleResult(value cty.Value, guaranteed bool) alternativeResults {
 // The single cty value omits alternatives, child positions, or evidence
 // about whether selecting a child can fail.
 func (results alternativeResults) hasChoices() bool {
-	return len(results.values) > 1 || results.sequence != nil || results.objectRows != nil || len(results.children) > 0
+	return len(results.values) > 1 || results.sequence != nil || results.objectRows != nil || len(results.children) > 0 || results.stringSet != nil
 }
 
 // A containing expression can use one value directly. Keep multiple possible
@@ -211,6 +212,12 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	}
 
 	if value.IsWhollyKnown() {
+		// HCL can fold equal arms or a fixed index before an input is
+		// bound. Its value on success does not prove evaluation succeeds.
+		if reader.unresolvedInputs(expr, map[string]bool{}) {
+			return singleResult(value, reader.foldedSuccess(expr))
+		}
+
 		return singleResult(value, true)
 	}
 	// A partially known value alone cannot prove that every eager operand
@@ -222,6 +229,51 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	}
 
 	return singleResult(value, false)
+}
+
+// A host-known binary result is deterministic once both operands produce
+// their single known values. Length also succeeds on a non-null string or
+// collection even when individual elements are unknown.
+func (reader expressionReader) foldedSuccess(expr hcl.Expression) bool {
+	switch node := unwrapValue(expr).(type) {
+	case *hclsyntax.BinaryOpExpr:
+		left := reader.alternative(node.LHS)
+		right := reader.alternative(node.RHS)
+
+		return left.guaranteed && right.guaranteed && left.value().IsWhollyKnown() && right.value().IsWhollyKnown()
+	case *hclsyntax.FunctionCallExpr:
+		if strings.TrimPrefix(node.Name, "core::") == "length" && !node.ExpandFinal && len(node.Args) == 1 {
+			input := reader.alternative(node.Args[0])
+			if !input.guaranteed {
+				return false
+			}
+
+			for _, value := range input.values {
+				if value.IsMarked() || !value.Range().DefinitelyNotNull() || (!value.CanIterateElements() && value.Type() != cty.String) {
+					return false
+				}
+			}
+
+			return len(input.values) > 0
+		}
+	}
+
+	return reader.reconstructAlternative(expr).guaranteed
+}
+
+func (reader expressionReader) unresolvedInputs(expr hcl.Expression, seen map[string]bool) bool {
+	for _, ref := range expr.Variables() {
+		if definition := reader.unvisitedLocal(ref, seen); definition != nil && reader.inModule().unresolvedInputs(definition.Expr, seen) {
+			return true
+		}
+
+		source := &hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: ref.SourceRange()}
+		if value, ok := reader.value(source); !ok || !value.IsWhollyKnown() {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alternativeResults {
@@ -395,6 +447,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
+	case "toset", "setsubtract", "setintersection", "setunion":
+		return reader.stringSetCall(call)
+	case "tolist", "sort":
+		return reader.stringSetList(call)
 	case "flatten":
 		if len(call.Args) == 1 {
 			return reader.alternative(call.Args[0]).flattened()
