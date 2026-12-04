@@ -189,3 +189,24 @@ output "scoped" {
   type  = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
   value = [for row in [local.bad, local.healthy] : element([try([row][var.q ? 0 : 0], local.healthy)], 0)]
 }
+
+locals {
+  token    = try(["ß"][var.q ? 0 : 0], "é")
+  mixed    = try(["42"][var.q ? 0 : 0], "é")
+  fallback = { id = "ok", disabled = true }
+  ascii    = try(["x"][var.q ? 0 : 0], "y")
+}
+
+output "unavailable_calls" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    invalid = try({ id = format("%d", local.token), disbaled = true }, local.fallback)
+    masked  = try({ id = tostring(length([format("%d", local.token)])), disbaled = true }, local.fallback)
+    can     = can(format("%d", local.token)) ? { id = "bad", disbaled = true } : local.fallback
+    ascii   = try({ id = format("%d", local.ascii), disbaled = true }, local.fallback)
+    valid   = try({ id = format("%s", local.token), disbaled = true }, local.fallback)
+    erased  = try({ id = element([format("%d", upper(local.token)), "bad"], 1), disbaled = true }, local.fallback)
+    usable  = can(format("%s", local.token)) ? { id = "bad", disbaled = true } : local.fallback
+    mixed   = can({ value = format("%d", upper(local.mixed)), selected = "ok" }.selected) ? { id = "bad", disbaled = true } : local.fallback
+  }
+}

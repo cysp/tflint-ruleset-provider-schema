@@ -283,8 +283,13 @@ operations with the current iterator binding. For example, it can check
 `format("%sled", key)` for each surviving iteration. It also handles `chomp`,
 `indent`, `join`, `split`, `trim`, `trimprefix` and `trimsuffix`.
 Local evaluation of `format`, `lower`, `upper`, `title`, `substr` and `strrev`
-requires known scalar arguments with ASCII text. Terraform and the plugin can
-use different Unicode tables for case mapping and grapheme boundaries.
+requires known scalar arguments with ASCII text to reproduce the result.
+Terraform and the plugin can use different Unicode tables for case mapping
+and grapheme boundaries. If local evaluation withholds the result,
+the rule also leaves open whether the call succeeds. For example, it can
+withhold an unbound finding guarded by `can(format("%s", local.token))`
+when the possible tokens contain Unicode text. A concrete binding can let
+TFLint evaluate the original expression.
 Other calls, including `replace`, regular expressions and `formatlist`,
 depend on what TFLint can evaluate in the enclosing expression.
 
