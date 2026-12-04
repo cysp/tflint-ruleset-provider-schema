@@ -77,7 +77,7 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 		{file + zipRange, hint},
 		{file + "178,30-39", hint},
 		{file + "179,39-48", hint},
-		{file + "211,15-169", hint},
+		{file + "211,15-187", hint},
 	}
 
 	if binding != "" {
@@ -111,6 +111,7 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 			{file + "185,77-86", hint},
 			{file + "190,52-106", hint},
 			{file + "210,107-115", hint},
+			{file + "212,15-210", hint},
 		}), slices.Concat(provider, []finding{
 			{file + "33,21-44", hint},
 			{file + "133,5-31", hint},
@@ -147,6 +148,7 @@ func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaire
 
 	checkOutput(t, plan, "unavailable_calls", map[string]any{
 		"invalid": healthy, "masked": healthy, "can": healthy, "ascii": healthy, "erased": healthy,
+		"varying": mixed,
 		"lexical": map[string]any{"id": "bad", "disabled": repaired},
 		"mixed":   mixed,
 		"usable":  map[string]any{"id": "bad", "disabled": repaired},
