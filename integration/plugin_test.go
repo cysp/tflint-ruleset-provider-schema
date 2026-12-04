@@ -33,6 +33,7 @@ func TestPlugin(t *testing.T) {
 	t.Setenv("TF_DATA_DIR", ".terraform")
 
 	t.Run("typed conversions", testConversions)
+	t.Run("normalized iterator", testNormalizedIterator)
 	t.Run("inline reachability", testInlineReachability)
 	t.Run("staged defaults", testStagedDefaults)
 	t.Run("installed module conversion", testInstalledInput)

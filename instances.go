@@ -160,6 +160,10 @@ func (scope evaluationScope) evaluate(expr hcl.Expression) (cty.Value, bool) {
 		return cty.NilVal, false
 	}
 
+	if len(scope.iterators) != 0 {
+		ctx.Functions = iteratorFunctions
+	}
+
 	value, diags := expr.Value(ctx)
 
 	return value, !diags.HasErrors()

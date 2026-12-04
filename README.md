@@ -221,6 +221,10 @@ call when a public left operand already decides the result, as in
 `false && ...` or `true || ...`. It checks conversions in the guard itself.
 An unknown or protected guard leaves the right operand eligible for a finding.
 
+In a native comprehension, the rule can evaluate `lower` and `lookup` with
+the current iterator binding. For example, an explicit conversion can check
+`local.flags[lower(key)]` for each surviving key.
+
 In a Terraform JSON string, TFLint 0.66 can evaluate the whole expression.
 For an embedded `convert(var.options, ...)`, the plugin may have no separate
 value for `var.options` before conversion and can miss a surplus key. A

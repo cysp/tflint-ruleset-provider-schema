@@ -324,6 +324,8 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 				return result
 			}
 		}
+	case "lookup":
+		return reader.lookupAlternatives(call.Args)
 	case "concat":
 		return reader.concatAlternatives(call.Args)
 	case "try":
@@ -345,6 +347,52 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	return singleResult(cty.DynamicVal, false)
+}
+
+// A lookup can return a public value even when evaluating the collection or
+// its unused default could fail. Preserve those operands' success guarantees
+// and verify every possible map default against the element type.
+func (reader expressionReader) lookupAlternatives(args []hclsyntax.Expression) alternativeResults {
+	uncertain := singleResult(cty.DynamicVal, false)
+	if len(args) < 2 || len(args) > lookupWithDefault {
+		return uncertain
+	}
+
+	source := reader.alternative(args[0])
+	key := reader.alternative(args[1])
+	table := source.value()
+
+	index, err := convert.Convert(key.value(), cty.String)
+	if err != nil || !knownCollection(table) || !index.IsKnown() || index.IsNull() || index.IsMarked() {
+		return uncertain
+	}
+
+	operands := []cty.Value{table, index}
+	guaranteed := source.guaranteed && key.guaranteed
+
+	if len(args) == lookupWithDefault {
+		fallback := reader.alternative(args[2])
+		if len(fallback.values) == 0 {
+			return fallback
+		}
+
+		guaranteed = guaranteed && fallback.guaranteed
+
+		if table.Type().IsMapType() {
+			target := typeConstraint{typ: table.Type().ElementType()}
+			guaranteed = guaranteed && target.acceptsResults(fallback)
+		}
+
+		operands = append(operands, fallback.value())
+	}
+
+	value, err := iteratorFunctions["lookup"].Call(operands)
+	if err != nil || value.Type() == cty.DynamicPseudoType {
+		// Multiple reachable defaults can have different conversion behavior.
+		return uncertain
+	}
+
+	return singleResult(value, guaranteed)
 }
 
 func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, operation function.Function) alternativeResults {
