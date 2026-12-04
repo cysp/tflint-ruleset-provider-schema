@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.7](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.6...v0.1.7) (2026-12-04)
+
+
+### Bug fixes
+
+* check discarded keys shared by Terraform fallback results ([8a134ca](https://github.com/cysp/tflint-ruleset-provider-schema/commit/8a134caaa6e80cc7475422291fa5bd9edf9b0547))
+* distinguish successful choices from guaranteed conversions ([7c9acff](https://github.com/cysp/tflint-ruleset-provider-schema/commit/7c9acff067bedf14eaee933605c87a22cd09298c))
+* preserve evaluation failure through constructor children ([2d027b8](https://github.com/cysp/tflint-ruleset-provider-schema/commit/2d027b8b541f5f1a76b5bc99c67666bc6fba2bed))
+* preserve mandatory rows through Terraform collection projections ([8acd139](https://github.com/cysp/tflint-ruleset-provider-schema/commit/8acd13983f12027522bf51ad2cae234581e2c08b))
+* validate fixed-length tuple conversions by position ([7136649](https://github.com/cysp/tflint-ruleset-provider-schema/commit/7136649f008298b2ebaee5bda47201c1a9dac067))
+
 ## [0.1.6](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.5...v0.1.6) (2026-12-04)
 
 
