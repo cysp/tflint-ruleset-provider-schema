@@ -81,7 +81,8 @@ func (reader expressionReader) splatAlternatives(expr *hclsyntax.SplatExpr) alte
 // contribute a required leaf. An object is itself a leaf even when its
 // attributes contain collections.
 func (input alternativeResults) flattened() alternativeResults {
-	if input.sequence == nil {
+	rows := input.sequenceRows()
+	if rows == nil {
 		if len(input.values) == 0 {
 			return input
 		}
@@ -91,7 +92,7 @@ func (input alternativeResults) flattened() alternativeResults {
 
 	result := singleResult(cty.DynamicVal, input.guaranteed)
 
-	result.sequence = input.sequence.flattenInto(orderedRows{}, collectionRow{required: true})
+	result.sequence = rows.flattenInto(orderedRows{}, collectionRow{required: true})
 	if result.sequence == nil {
 		return singleResult(cty.DynamicVal, false)
 	}
@@ -104,8 +105,8 @@ func (rows orderedRows) flattenInto(result orderedRows, parent collectionRow) or
 		row.required = row.required && parent.required
 
 		row.unordered = row.unordered || parent.unordered
-		if row.body.sequence != nil {
-			result = row.body.sequence.flattenInto(result, row)
+		if nested := row.body.sequenceRows(); nested != nil {
+			result = nested.flattenInto(result, row)
 		} else {
 			result = row.appendFlattenedValue(result)
 		}

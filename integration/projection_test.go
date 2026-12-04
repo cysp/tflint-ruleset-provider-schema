@@ -36,6 +36,7 @@ func testCollectionProjections(t *testing.T) {
 						{"collection_projections/main.tf:28,11-53", hint},
 						{"collection_projections/main.tf:33,11-29", hint},
 						{"collection_projections/main.tf:38,11-41", hint},
+						{"collection_projections/nested_groups.tf:3,11-45", hint},
 						{"collection_projections/main.tf:82,11-58", hint},
 						{"collection_projections/main.tf:98,27-113", hint},
 						{"collection_projections/main.tf:104,11-106,5", hint},
@@ -46,6 +47,7 @@ func testCollectionProjections(t *testing.T) {
 					if binding == "false" {
 						want = append(want,
 							finding{"collection_projections/main.tf:43,11-41", hint},
+							finding{"collection_projections/nested_groups.tf:8,11-45", hint},
 							finding{"collection_projections/set_order.tf:16,11-50", hint},
 						)
 					}
@@ -83,6 +85,8 @@ func checkProjectionPlan(t *testing.T, plan tfjson.Plan, repaired, pick, hidden 
 	checkOutput(t, plan, "group", group)
 	checkOutput(t, plan, "flattened", flattened)
 	checkOutput(t, plan, "first", flattened[0])
+	checkOutput(t, plan, "wrapped_groups", flattened)
+	checkOutput(t, plan, "wrapped_first", flattened[0])
 
 	setRows := group
 	if pick {
@@ -115,7 +119,7 @@ func checkProjectionPlan(t *testing.T, plan tfjson.Plan, repaired, pick, hidden 
 		nullable = []any{bad}
 	}
 
-	for _, name := range []string{"optional_group", "optional_splat", "optional_flattened"} {
+	for _, name := range []string{"optional_group", "optional_splat", "optional_flattened", "wrapped_optional"} {
 		checkOutput(t, plan, name, optional)
 	}
 

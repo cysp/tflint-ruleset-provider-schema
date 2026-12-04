@@ -102,7 +102,8 @@ the optional rows as well. A tuple target additionally requires the exact
 length and a valid conversion at every declared position.
 A full splat such as `[*].field` can project the same member from each
 surviving row. Grouped comprehensions preserve input order within each
-public group. `flatten(values(groups))` visits those groups in key order.
+public group. `flatten` visits `values(groups)` in key order, including
+through nested tuple constructors.
 A partially known set can establish a required row while its iteration order
 is still uncertain. A filter such as `one([for f in fields : f if f.id == "a"])`
 can select a row when it is the only possible match.

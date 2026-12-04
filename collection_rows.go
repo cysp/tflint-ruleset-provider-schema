@@ -115,7 +115,7 @@ func (input alternativeResults) onlyElement() alternativeResults {
 	return input.traverse(hcl.Traversal{hcl.TraverseIndex{Key: cty.Zero}})
 }
 
-func (input alternativeResults) conversionRows() orderedRows {
+func (input alternativeResults) sequenceRows() orderedRows {
 	if input.sequence != nil {
 		return input.sequence
 	}
