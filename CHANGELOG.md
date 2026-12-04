@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.8](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.7...v0.1.8) (2026-12-04)
+
+
+### Bug fixes
+
+* distinguish predicate outcomes from guaranteed evaluation ([b6864e0](https://github.com/cysp/tflint-ruleset-provider-schema/commit/b6864e00f97f541373fc0b4974a082131750c3f8))
+* preserve required public strings across Terraform set operations ([aff9972](https://github.com/cysp/tflint-ruleset-provider-schema/commit/aff9972a10d7427618820e40b9e73f79139cbf0d))
+
 ## [0.1.7](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.6...v0.1.7) (2026-12-04)
 
 
