@@ -184,7 +184,7 @@ func (m module) addVariable(block *hcl.Block) {
 		input = cty.DynamicVal
 	}
 
-	attrs := blockAttributes(block, "type", "sensitive", "ephemeral")
+	attrs := blockAttributes(block, "type", "sensitive", "ephemeral", "nullable")
 	typ := input.Type()
 
 	if attr := attrs["type"]; attr != nil {
@@ -212,7 +212,22 @@ func (m module) addVariable(block *hcl.Block) {
 		}
 	}
 
-	m.variables[name] = cty.UnknownVal(typ.WithoutOptionalAttributesDeep()).WithMarks(protection)
+	declaration, _ := input.Unmark()
+	nonNull := declaration.Range().DefinitelyNotNull()
+
+	if attr := attrs["nullable"]; attr != nil {
+		var nullable bool
+
+		diags := gohcl.DecodeExpression(attr.Expr, nil, &nullable)
+		nonNull = !diags.HasErrors() && !nullable
+	}
+
+	value := cty.UnknownVal(typ.WithoutOptionalAttributesDeep())
+	if nonNull {
+		value = value.RefineNotNull()
+	}
+
+	m.variables[name] = value.WithMarks(protection)
 }
 
 func (m module) addRequiredProviders(runner tflint.Runner, body hcl.Body) error {

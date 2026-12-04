@@ -180,10 +180,48 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 	})
 
 	if !knownCollection(value) {
-		return singleResult(cty.DynamicVal, false)
+		return possibleFilteredElements(loop, input, operand)
 	}
 
 	return singleResult(value, guaranteed)
+}
+
+// A protected predicate may omit a row. Check its body whenever the
+// predicate can be true, without choosing a length or an index.
+func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults) alternativeResults {
+	result := singleResult(cty.DynamicVal, false)
+	if loop.KeyExpr != nil || loop.CondExpr == nil || !knownCollection(input.value()) {
+		return result
+	}
+
+	elements := []cty.Value{}
+	guaranteed := input.guaranteed
+
+	for key, value := range input.value().Elements() {
+		vars := iterationVariables(loop, key, value)
+
+		keep, valid := operand(loop.CondExpr, vars).boolean()
+		if !valid {
+			return result
+		}
+
+		if keep.IsKnown() && keep.False() {
+			continue
+		}
+
+		body := operand(loop.ValExpr, vars)
+		if keep.IsKnown() && len(body.values) == 0 {
+			return alternativeResults{}
+		}
+
+		guaranteed = guaranteed && keep.Range().DefinitelyNotNull() && body.guaranteed
+		elements = append(elements, body.values...)
+	}
+
+	result.possibleElements = elements
+	result.guaranteed = guaranteed
+
+	return result
 }
 
 type iterationEvaluator func(hclsyntax.Expression, map[string]cty.Value) cty.Value
@@ -224,12 +262,16 @@ func evaluateIterations(expr *hclsyntax.ForExpr, input cty.Value, control, body 
 }
 
 func (reader expressionReader) iterationScope(loop *hclsyntax.ForExpr, key, value cty.Value) expressionReader {
+	return reader.inIteration(loop, iterationVariables(loop, key, value))
+}
+
+func iterationVariables(loop *hclsyntax.ForExpr, key, value cty.Value) map[string]cty.Value {
 	bindings := map[string]cty.Value{loop.ValVar: value}
 	if loop.KeyVar != "" {
 		bindings[loop.KeyVar] = key
 	}
 
-	return reader.inIteration(loop, bindings)
+	return bindings
 }
 
 func (reader expressionReader) inIteration(loop *hclsyntax.ForExpr, variables map[string]cty.Value) expressionReader {

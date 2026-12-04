@@ -1,0 +1,66 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testProtectedComposition(t *testing.T) {
+	t.Helper()
+	root := fixture(t, "protected_composition")
+	enableConversions(t, root, "")
+
+	path := filepath.Join(root, "main.tf")
+
+	const message = `"` + statusTypo + `". Did you mean "disabled"?`
+
+	for _, corrected := range []bool{false, true} {
+		want := []finding{
+			{"protected_composition/main.tf:17,15-35", message},
+			{"protected_composition/main.tf:23,15-45", message},
+			{"protected_composition/main.tf:29,15-34", message},
+			{"protected_composition/main.tf:53,15-29", message},
+			{"protected_composition/main.tf:59,15-47", message},
+		}
+
+		if corrected {
+			write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), statusTypo, "disabled")))
+
+			want = nil
+		}
+
+		for _, pick := range []string{"false", "true"} {
+			t.Run(pick, func(t *testing.T) {
+				t.Setenv("TF_VAR_pick", pick)
+				checkFindings(t, root, conversionRule, "warning", "The declared object type", want)
+
+				t.Setenv("TF_VAR_index", "1")
+				plan := terraformPlan(t, root)
+
+				rows := []any{map[string]any{"disabled": false}}
+				if corrected {
+					rows = append(rows, map[string]any{"disabled": true})
+				}
+
+				for _, name := range []string{"member", "nested", "first_success", "tuple_index", "computed_index"} {
+					checkOutput(t, plan, name, rows)
+				}
+
+				selected := []any{}
+				if pick == "true" {
+					selected = rows
+				}
+
+				checkOutput(t, plan, "caught_error", selected)
+				checkOutput(t, plan, "selected_member", selected)
+				checkOutput(t, plan, "protected_index", selected)
+				checkOutput(t, plan, "tuple_sibling_error", selected)
+				checkOutput(t, plan, "missing_index", []any{})
+				checkOutput(t, plan, "unknown_index", []any{})
+			})
+		}
+	}
+}

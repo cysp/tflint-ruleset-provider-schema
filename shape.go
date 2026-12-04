@@ -356,7 +356,7 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 		return shape{} // use the complete pre-conversion value when available
 	}
 
-	if !reader.concatPreservesElements(call.Args) {
+	if inputs, _ := reader.concatInputs(call.Args); inputs == nil {
 		return shape{}
 	}
 
@@ -379,33 +379,87 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 
 // With a tuple operand, concat preserves each input element's type. Lists of
 // the same type also preserve it. Other lists can convert to a common type.
-func (reader expressionReader) concatPreservesElements(args []hclsyntax.Expression) bool {
+func (reader expressionReader) concatInputs(args []hclsyntax.Expression) ([]alternativeResults, cty.Type) {
+	inputs := make([]alternativeResults, 0, len(args))
+
 	var first cty.Type
 
 	hasTuple, sameLists := false, true
 
-	for i, arg := range args {
+	for _, arg := range args {
 		input := reader.alternative(arg)
-		value := input.value()
-
-		if len(input.values) == 0 || value.IsNull() {
-			return false
+		if len(input.values) == 0 {
+			return nil, cty.NilType
 		}
 
-		typ := value.Type()
-		if typ != cty.DynamicPseudoType && !typ.IsTupleType() && !typ.IsListType() {
-			return false
+		tuple := true
+
+		for _, value := range input.values {
+			typ := value.Type()
+			if value.IsNull() || typ != cty.DynamicPseudoType && !typ.IsTupleType() && !typ.IsListType() {
+				return nil, cty.NilType
+			}
+
+			if first == cty.NilType {
+				first = typ
+			}
+
+			tuple = tuple && (typ.IsTupleType() || typ == cty.DynamicPseudoType && input.possibleElements != nil)
+			sameLists = sameLists && typ.IsListType() && typ.Equals(first)
 		}
 
-		if i == 0 {
-			first = typ
-		}
+		hasTuple = hasTuple || tuple
 
-		hasTuple = hasTuple || typ.IsTupleType()
-		sameLists = sameLists && typ.IsListType() && typ.Equals(first)
+		inputs = append(inputs, input)
 	}
 
-	return hasTuple || len(args) > 0 && sameLists
+	if hasTuple {
+		return inputs, cty.DynamicPseudoType
+	}
+
+	if sameLists && len(inputs) > 0 {
+		return inputs, first
+	}
+
+	return nil, cty.NilType
+}
+
+// Row-by-row validity for a list or set is independent of order, length,
+// and duplicates. Concatenating the possible rows from each operand avoids
+// enumerating combinations of independent protected choices.
+func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) alternativeResults {
+	result := singleResult(cty.DynamicVal, false)
+
+	inputs, typ := reader.concatInputs(args)
+	if len(inputs) == 0 {
+		return result
+	}
+
+	elements := []cty.Value{}
+	guaranteed := true
+
+	for _, input := range inputs {
+		guaranteed = guaranteed && input.guaranteed
+
+		if input.possibleElements != nil {
+			elements = append(elements, input.possibleElements...)
+
+			continue
+		}
+
+		for _, value := range input.values {
+			if !knownCollection(value) {
+				return result
+			}
+
+			elements = append(elements, value.AsValueSlice()...)
+		}
+	}
+
+	result = singleResult(cty.UnknownVal(typ), guaranteed)
+	result.possibleElements = elements
+
+	return result
 }
 
 func (reader expressionReader) merge(call *hclsyntax.FunctionCallExpr) shape {
