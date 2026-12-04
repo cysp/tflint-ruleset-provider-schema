@@ -506,6 +506,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	if call.ExpandFinal {
+		if op, ok := iteratorFunctions[call.Name]; ok {
+			return reader.replayFunction(call, op)
+		}
+
 		return singleResult(cty.DynamicVal, false)
 	}
 
@@ -556,6 +560,10 @@ func (reader expressionReader) fixedCall(call *hclsyntax.FunctionCallExpr, name 
 				return singleResult(value, false)
 			}
 		}
+	}
+
+	if operation, ok := iteratorFunctions[call.Name]; ok {
+		return reader.replayFunction(call, operation)
 	}
 
 	return singleResult(cty.DynamicVal, false)
@@ -838,7 +846,21 @@ func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraver
 	reader.active[definition] = true
 	defer delete(reader.active, definition)
 
-	return reader.inModule().alternative(definition).traverse(ref[bindingSteps:])
+	scope := reader.inModule()
+	if !reader.checkingHost && reader.module != nil {
+		cache := reader.module.foldedLocals
+		if local := cache[name.Name]; local.folded {
+			if local.results == nil {
+				results := scope.alternative(definition)
+				local.results = &results
+				cache[name.Name] = local
+			}
+
+			return local.results.traverse(ref[bindingSteps:])
+		}
+	}
+
+	return scope.alternative(definition).traverse(ref[bindingSteps:])
 }
 
 // A step may succeed, always fail, or depend on an unknown or protected

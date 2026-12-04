@@ -318,6 +318,15 @@ the first segment of uncertain length. For example,
 when the operands evaluate successfully. With the operands reversed, the
 first row can depend on whether `local.optional` is empty.
 
+When an unbound input can change which error `try` catches or whether
+`can` succeeds, a value folded by TFLint can describe only one binding.
+For example, if a recovered local can select a healthy row,
+`element([local.row], 0)` cannot establish a discarded key unique to the
+other row. The rule can evaluate pure functions such as `element`, `slice`
+and `zipmap` across complete public operand values. It skips a result that
+requires an unsupported function or more than 32 combinations. Known
+collection lengths can still bound a comparison across the possible rows.
+
 An expression can supply the same value whenever it succeeds and still fail
 for another binding. For example, `var.pick ? 0 : 0` fails when `pick` is
 null. A public comparison such as `var.pick == true` yields a Boolean even

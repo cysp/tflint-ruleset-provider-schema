@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -133,6 +134,10 @@ func (input alternativeResults) unaryCall(name string) alternativeResults {
 			return singleResult(input.value().Length(), input.guaranteed)
 		}
 
+		if length, ok := input.collectionLength(); ok {
+			return singleResult(length, input.guaranteed)
+		}
+
 		for _, value := range input.values {
 			if value.IsMarked() || !value.Range().DefinitelyNotNull() || !value.CanIterateElements() && value.Type() != cty.String {
 				input.guaranteed = false
@@ -228,4 +233,31 @@ func (reader expressionReader) booleanReduction(call *hclsyntax.FunctionCallExpr
 	}
 
 	return singleResult(unknown.value(), input.guaranteed)
+}
+
+// The order and values of elements cannot affect the length of a public
+// collection. Distinct successful results may have different cardinalities.
+func (input alternativeResults) collectionLength() (cty.Value, bool) {
+	lower, upper := math.MaxInt, 0
+
+	for _, value := range input.values {
+		if !knownCollection(value) || !value.Length().IsKnown() {
+			return cty.NilVal, false
+		}
+
+		length := value.LengthInt()
+		lower = min(lower, length)
+		upper = max(upper, length)
+	}
+
+	if lower > upper {
+		return cty.NilVal, false
+	}
+
+	lo, hi := cty.NumberIntVal(int64(lower)), cty.NumberIntVal(int64(upper))
+	if lower == upper {
+		return lo, true
+	}
+
+	return cty.UnknownVal(cty.Number).Refine().NotNull().NumberRangeInclusive(lo, hi).NewValue(), true
 }

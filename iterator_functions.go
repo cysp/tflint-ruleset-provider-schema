@@ -32,6 +32,9 @@ func newIteratorFunctions() map[string]function.Function {
 	// grapheme widths can differ between the host and plugin Unicode tables.
 	functions := map[string]function.Function{
 		"chomp":      stdlib.ChompFunc,
+		"element":    stdlib.ElementFunc,
+		"slice":      stdlib.SliceFunc,
+		"zipmap":     stdlib.ZipmapFunc,
 		"format":     portableStringFunction(stdlib.FormatFunc),
 		"indent":     stdlib.IndentFunc,
 		"join":       stdlib.JoinFunc,

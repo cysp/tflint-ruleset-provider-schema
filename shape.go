@@ -98,6 +98,7 @@ func appendElement(s *shape, elem sourceExpr) {
 }
 
 type expressionReader struct {
+	checkingHost         bool
 	explicit             bool // an explicit conversion can be skipped by a caught evaluation error
 	requireValueEvidence bool
 	eval                 func(hcl.Expression) (cty.Value, bool)
@@ -260,6 +261,14 @@ func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) sh
 				return reader.fallbackShape(call)
 			}
 		}
+	}
+
+	if operation, ok := iteratorFunctions[call.Name]; ok && reader.foldedRecovery(call) {
+		results := reader.replayFunction(call, operation)
+		result := results.shape(reader, call.Range())
+		result.restricted = true
+
+		return result
 	}
 
 	return shape{}

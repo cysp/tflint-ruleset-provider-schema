@@ -60,6 +60,9 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 	)
 
 	want := []finding{
+		{file + "153,42-50", hint},
+		{file + "103,5-43", hint},
+		{file + "104,5-79", hint},
 		{file + "64,11-80", hint},
 		{file + "79,11-85", hint},
 		{file + "42,11-39", hint},
@@ -72,12 +75,20 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 		{file + "84,11-59", hint},
 		{file + "89,11-63", hint},
 		{file + "94,11-70", hint},
+		{file + "100,5-31", hint},
+		{file + "101,5-37", hint},
+		{file + "102,5-39", hint},
+		{file + "105,5-60", hint},
+		{file + "148,41-49", hint},
+		{file + "158,47-55", hint},
+
+		{file + "111,11-47", hint},
 	}
 	if binding == "" || binding == "null" {
-		return want[:2], nil
+		return want[:5], nil
 	}
 
-	return want, []finding{{file + "33,21-44", hint}}
+	return want, []finding{{file + "33,21-44", hint}, {file + "133,5-31", hint}, {file + "134,11-47", hint}}
 }
 
 func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaired bool) {
@@ -94,10 +105,21 @@ func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaire
 		}
 	}
 	chosen := row(binding)
+	checkOutput(t, plan, "length_guard", map[string]any{"disabled": repaired && binding != "null"})
+	checkOutput(t, plan, "can_guard", map[string]any{"disabled": repaired && binding != "null"})
+	checkOutput(t, plan, "bounded_length", map[string]any{"disabled": repaired})
+	checkOutput(t, plan, "selection_calls", []any{chosen, chosen, chosen, row("true"), row("true"), chosen})
 	checkOutput(t, plan, "reversed", chosen)
 	checkOutput(t, plan, "loop", chosen)
 	checkOutput(t, plan, "caught", true)
 	checkOutput(t, plan, "nested_member", chosen)
+	checkOutput(t, plan, "unsupported_call", chosen)
+	checkOutput(t, plan, "private_element", row(hidden))
+
+	if change := plan.OutputChanges["deferred_element"]; change == nil || change.AfterUnknown != true {
+		t.Errorf("expected an apply-time row, got %#v", change)
+	}
+
 	checkOutput(t, plan, "protected_choice", row(hidden))
 
 	fieldID := "m"
@@ -106,6 +128,7 @@ func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaire
 	}
 
 	checkOutput(t, plan, "provider_row", map[string]any{fieldID: chosen["disabled"]})
+	checkOutput(t, plan, "managed_element", map[string]any{fieldID: chosen["disabled"], "opaque": chosen["disabled"]})
 	group := []any{chosen}
 	checkOutput(t, plan, "mixed_flatten", group)
 	checkOutput(t, plan, "collections", []any{group, group, group, group})

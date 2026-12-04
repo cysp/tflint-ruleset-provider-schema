@@ -93,3 +93,67 @@ output "mixed_flatten" {
   type  = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
   value = flatten([try([local.bad][var.q ? 0 : 0], [local.healthy])])
 }
+
+output "selection_calls" {
+  type = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
+  value = [
+    element([local.chosen], 0),
+    one(slice([local.chosen], 0, 1)),
+    zipmap(["chosen"], [local.chosen]).chosen,
+    element([local.chosen, local.bad], -1),
+    element(try([[local.healthy, local.bad]][var.q ? 0 : 0], [local.bad]), -1),
+    try(element([local.bad], var.q ? 0 : 0), local.healthy),
+  ]
+}
+
+output "unsupported_call" {
+  type  = object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })
+  value = jsondecode(jsonencode(local.chosen))
+}
+
+output "private_element" {
+  sensitive = true
+  type      = object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })
+  value     = element([try([local.bad][var.hidden ? 0 : 0], local.healthy)], 0)
+}
+
+output "deferred_element" {
+  type  = object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })
+  value = element([local.chosen, local.healthy], substr(uuid(), 0, 1) == "a" ? 0 : 1)
+}
+
+resource "contentful_content_type" "selection" {
+  space_id        = "example"
+  environment_id  = "test"
+  content_type_id = "selection"
+  name            = "Selection"
+  description     = ""
+  display_field   = "m"
+  fields = [
+    element([local.chosen], 0),
+    merge(jsondecode(jsonencode(local.chosen)), { id = "opaque" }),
+  ]
+}
+
+output "managed_element" {
+  value = { for f in contentful_content_type.selection.fields : f.id => f.disabled }
+}
+
+locals {
+  lengths = try([[true, true]][var.q ? 0 : 0], [])
+}
+
+output "length_guard" {
+  type  = object({ disabled = optional(bool, false) })
+  value = length(local.lengths) > 0 ? { disbaled = true } : { disabled = false }
+}
+
+output "bounded_length" {
+  type  = object({ disabled = optional(bool, false) })
+  value = length(local.lengths) <= 2 ? { disbaled = true } : { disabled = false }
+}
+
+output "can_guard" {
+  type  = object({ disabled = optional(bool, false) })
+  value = can([local.bad][var.q ? 0 : 0]) ? { disbaled = true } : { disabled = false }
+}
