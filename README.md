@@ -156,7 +156,9 @@ the finding. When every reachable argument could fail, the rule skips the call.
 When a selector can take several known values, the rules check a key shared
 by every successful `try` or `lookup` result. For `coalescelist`, a finding
 must survive in each possible first nonempty list or tuple. Terraform still
-evaluates later arguments and unused lookup defaults. If their failure could
+evaluates later arguments and unused lookup defaults. A nullable Boolean guard
+can fail on null while its two successful selections still share the same
+discarded attribute at a declared or provider boundary. If a failure could
 bypass an explicit conversion, the finding needs evidence that it succeeds.
 
 When all keys are known, the rule suggests a close spelling if exactly one of

@@ -130,14 +130,22 @@ func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
 	return value.Type().Equals(target.typ.WithoutOptionalAttributesDeep()) || convert.GetConversion(value.Type(), target.typ) != nil
 }
 
+func (target typeConstraint) acceptsInput(results alternativeResults, requireSuccess bool) bool {
+	return (!requireSuccess || results.guaranteed) && target.acceptsResults(results)
+}
+
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 	if rows := results.conversionRows(); rows != nil {
 		switch {
 		case target.typ.IsListType() || target.typ.IsSetType():
-			return target.acceptsAlternative(cty.TupleVal(rows.possibleElements()))
+			return target.acceptsCollectionRows(rows)
 		case target.typ.IsTupleType():
 			return target.acceptsTupleRows(rows)
 		}
+	}
+
+	if len(results.children) > 0 && results.value().Type().IsObjectType() && (target.typ.IsObjectType() || target.typ.IsMapType()) {
+		return target.acceptsObjectChildren(results)
 	}
 
 	for _, possible := range results.values {
@@ -149,6 +157,62 @@ func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 	return len(results.values) > 0
 }
 
+func (target typeConstraint) child(typ cty.Type, key string) typeConstraint {
+	child := typeConstraint{typ: typ}
+	if target.defaults != nil {
+		child.defaults = target.defaults.Children[key]
+	}
+
+	return child
+}
+
+func (target typeConstraint) acceptsCollectionRows(rows orderedRows) bool {
+	element := target.child(target.typ.ElementType(), "")
+	if element.typ.HasDynamicTypes() {
+		// Terraform must find a common element type across the whole collection.
+		return target.acceptsAlternative(cty.TupleVal(rows.possibleElements()))
+	}
+
+	for _, row := range rows {
+		if !element.acceptsResults(row.body) && (row.required || len(row.body.values) != 0) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// The constructor may know a child's alternatives more precisely than cty's
+// placeholder for the complete object. Check the parent structure, then every
+// retained member against the type and defaults it actually receives.
+func (target typeConstraint) acceptsObjectChildren(results alternativeResults) bool {
+	value := results.value()
+	if _, ok := target.convert(value); !ok {
+		return false
+	}
+
+	for name := range value.Type().AttributeTypes() {
+		var element typeConstraint
+
+		switch {
+		case target.typ.IsMapType():
+			element = target.child(target.typ.ElementType(), "")
+		case target.typ.HasAttribute(name):
+			element = target.child(target.typ.AttributeType(name), name)
+		default:
+			continue
+		}
+
+		child := results.traverse(hcl.Traversal{hcl.TraverseAttr{Name: name}})
+
+		if !element.acceptsResults(child) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // Tuple conversion requires the exact length and compatibility at each position.
 func (target typeConstraint) acceptsTupleRows(rows orderedRows) bool {
 	if len(rows) != target.typ.Length() {
@@ -156,10 +220,7 @@ func (target typeConstraint) acceptsTupleRows(rows orderedRows) bool {
 	}
 
 	for i, row := range rows {
-		element := typeConstraint{typ: target.typ.TupleElementType(i)}
-		if target.defaults != nil {
-			element.defaults = target.defaults.Children[strconv.Itoa(i)]
-		}
+		element := target.child(target.typ.TupleElementType(i), strconv.Itoa(i))
 
 		if !row.required || row.unordered || !element.acceptsResults(row.body) {
 			return false
@@ -199,9 +260,9 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 		results := reader.reconstructAlternative(source.expr)
 
 		// A declaration must receive a value for the configuration to succeed.
-		// A protected choice can cause an inline convert's operand to fail
-		// inside try/can. Require public success for every such alternative.
-		if (protected && reader.explicit && !results.guaranteed) || !target.acceptsResults(results) {
+		// An inline convert can be bypassed inside try/can if its input
+		// fails. Check its success independently of the possible values.
+		if !target.acceptsInput(results, reader.explicit && (protected || results.hasChoices())) {
 			return
 		}
 	} else {
@@ -219,10 +280,10 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 // An unknown host value can pass a conversion that the selected row cannot.
 // Prefer public evidence for the recovered operand when it is available.
 func (target typeConstraint) publicConversionInput(reader expressionReader, expr hcl.Expression, value cty.Value) (cty.Value, bool) {
-	if !value.IsKnown() {
+	if !value.IsKnown() || reader.explicit && !value.IsWhollyKnown() {
 		results := reader.reconstructAlternative(expr)
-		if known := results.value(); known.IsKnown() || results.sequence != nil {
-			return known, (!reader.explicit || results.guaranteed) && target.acceptsResults(results)
+		if known := results.value(); !value.IsKnown() && known.IsKnown() || results.hasChoices() {
+			return known, target.acceptsInput(results, reader.explicit)
 		}
 	}
 

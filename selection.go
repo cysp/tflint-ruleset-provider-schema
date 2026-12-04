@@ -128,6 +128,11 @@ func singleResult(value cty.Value, guaranteed bool) alternativeResults {
 	return alternativeResults{values: []cty.Value{value}, guaranteed: guaranteed}
 }
 
+// These alternatives or child positions carry evidence that value() alone loses.
+func (results alternativeResults) hasChoices() bool {
+	return len(results.values) > 1 || results.sequence != nil || results.objectRows != nil || len(results.children) > 0
+}
+
 // A containing expression can use one value directly. Keep multiple possible
 // results opaque when the containing operation cannot be applied to each one.
 func (results alternativeResults) value() cty.Value {
@@ -208,9 +213,10 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 		return singleResult(value, true)
 	}
 	// A partially known value alone cannot prove that every eager operand
-	// succeeds. Its construction can still establish success and positions.
+	// succeeds. Preserve the distinct values of a fallible conditional: a null
+	// guard can fail, but it cannot produce any additional successful value.
 	result := reader.reconstructAlternative(expr)
-	if result.guaranteed || result.sequence != nil || result.objectRows != nil {
+	if result.guaranteed || result.hasChoices() {
 		return result
 	}
 
@@ -320,7 +326,7 @@ func (reader expressionReader) objectAlternatives(expr hcl.Expression, pairs []h
 func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
 	results.guaranteed = results.guaranteed && child.guaranteed
 
-	if len(child.values) > 1 || child.sequence != nil || child.objectRows != nil || len(child.children) > 0 {
+	if child.hasChoices() {
 		if results.children == nil {
 			results.children = map[string]alternativeResults{}
 		}
