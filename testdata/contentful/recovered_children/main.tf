@@ -163,8 +163,8 @@ variable "tag" { type = string }
 variable "only_json" { type = bool }
 
 locals {
-  key = try(["a"][var.q ? 0 : 0], "b")
-  bag = { encoded = jsonencode(local.bad), recovered = local.chosen, tag = var.tag }
+  key  = try(["a"][var.q ? 0 : 0], "b")
+  bag  = { encoded = jsonencode(local.bad), recovered = local.chosen, tag = var.tag }
   rows = [local.chosen, merge(local.bad, { id = var.tag }), local.bad]
 }
 
@@ -186,6 +186,6 @@ output "coercion" {
 }
 
 output "scoped" {
-  type = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
+  type  = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
   value = [for row in [local.bad, local.healthy] : element([try([row][var.q ? 0 : 0], local.healthy)], 0)]
 }
