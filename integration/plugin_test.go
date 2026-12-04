@@ -41,6 +41,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("escaped conversion", testEscapedConversion)
 	t.Run("conversion failures", testConversionFailures)
 	t.Run("try fallback", testTryFallback)
+	t.Run("shared fallbacks", testSharedFallbacks)
 	t.Run("required elements", testRequiredElements)
 	t.Run("protected length", testProtectedLength)
 	t.Run("protected composition", testProtectedComposition)

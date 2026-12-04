@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
@@ -105,6 +106,18 @@ func (input alternativeResults) onlyElement() alternativeResults {
 	return singleResult(cty.DynamicVal, false)
 }
 
+func (input alternativeResults) conversionRows() orderedRows {
+	if input.sequence != nil {
+		return input.sequence
+	}
+	// A literal tuple can have several possible values for one of its children.
+	if len(input.children) > 0 && input.value().Type().IsTupleType() {
+		return orderedRows{}.appendInput(input)
+	}
+
+	return nil
+}
+
 // concat preserves each operand's order. A position is mandatory only when
 // it occurs in every possible input.
 func (rows orderedRows) appendInput(input alternativeResults) orderedRows {
@@ -133,4 +146,40 @@ func (rows orderedRows) appendInput(input alternativeResults) orderedRows {
 	}
 
 	return rows
+}
+
+// coalescelist evaluates and type-checks all arguments, then returns the
+// first nonempty list or tuple with its element types intact.
+func (reader expressionReader) coalesceLists(args []hclsyntax.Expression) alternativeResults {
+	result := alternativeResults{guaranteed: true}
+	reachable := true
+
+	for _, arg := range args {
+		input := reader.alternative(arg)
+		if len(input.values) == 0 {
+			return input
+		}
+
+		result.guaranteed = result.guaranteed && input.guaranteed
+		maySkip := false
+
+		for _, value := range input.values {
+			typ := value.Type()
+			if value.IsMarked() || !value.IsKnown() || (!typ.IsListType() && !typ.IsTupleType()) {
+				return singleResult(cty.DynamicVal, false)
+			}
+
+			if value.IsNull() || value.LengthInt() == 0 {
+				maySkip = true
+			} else if reachable {
+				result.values = append(result.values, value)
+			}
+		}
+
+		reachable = reachable && maySkip
+	}
+
+	result.guaranteed = result.guaranteed && !reachable
+
+	return result
 }

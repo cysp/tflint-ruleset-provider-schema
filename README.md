@@ -146,6 +146,11 @@ expression that can fail may still change which argument succeeds. If a protecte
 input can make an argument fail, the rule checks keys shared by every
 reachable result. An argument after a guaranteed success cannot affect
 the finding. When every reachable argument could fail, the rule skips the call.
+When a selector can take several known values, the rules check a key shared
+by every successful `try` or `lookup` result. For `coalescelist`, a finding
+must survive in each possible first nonempty list or tuple. Terraform still
+evaluates later arguments and unused lookup defaults. If their failure could
+bypass an explicit conversion, the finding needs evidence that it succeeds.
 
 When all keys are known, the rule suggests a close spelling if exactly one of
 the nearest schema names is writable and absent. If multiple surplus keys would

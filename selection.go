@@ -138,9 +138,20 @@ func (results alternativeResults) value() cty.Value {
 	return cty.DynamicVal
 }
 
-func (reader expressionReader) protectedTry(call *hclsyntax.FunctionCallExpr) shape {
-	results, only := reader.tryResults(call)
-	if !results.guaranteed {
+func (reader expressionReader) fallbackShape(call *hclsyntax.FunctionCallExpr) shape {
+	var results alternativeResults
+
+	only := -1
+	lazy := strings.TrimPrefix(call.Name, "core::") == "try"
+	if lazy {
+		results, only = reader.tryResults(call)
+	} else {
+		results = reader.functionAlternatives(call)
+	}
+
+	// A declaration receives the selected value on every successful
+	// evaluation. An unused eager operand can still make a caught call fail.
+	if !results.guaranteed && (reader.explicit || lazy) {
 		return shape{restricted: true}
 	}
 
@@ -154,16 +165,23 @@ func (reader expressionReader) protectedTry(call *hclsyntax.FunctionCallExpr) sh
 		return source
 	}
 
-	choices := make([]sourceExpr, 0, len(results.values))
+	result := results.shape(reader, span)
+	result.restricted = true
+	return result
+}
 
+func (results alternativeResults) shape(reader expressionReader, span hcl.Range) shape {
+	if results.sequence != nil {
+		return results.sequence.shape(span)
+	}
+	if len(results.values) == 1 {
+		return shapeFromValue(results.values[0], span)
+	}
+	choices := make([]sourceExpr, 0, len(results.values))
 	for _, value := range results.values {
 		choices = append(choices, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
 	}
-
-	result := reader.commonShape(choices, span)
-	result.restricted = true
-
-	return result
+	return reader.commonShape(choices, span)
 }
 
 func (reader expressionReader) alternativeValue(expr hcl.Expression) cty.Value {
@@ -320,12 +338,32 @@ func (reader expressionReader) indexAlternatives(expr *hclsyntax.IndexExpr) alte
 		return collection
 	}
 
-	value := key.value()
-	if !key.guaranteed || !value.IsKnown() || value.ContainsMarked() {
-		return singleResult(cty.DynamicVal, false)
+	return key.selectEach(func(index cty.Value) alternativeResults {
+		return collection.traverse(hcl.Traversal{hcl.TraverseIndex{Key: index, SrcRange: expr.BracketRange}})
+	})
+}
+
+// Replay only public selector alternatives. A missing index excludes that
+// success and keeps a try fallback reachable; marks never choose a selector.
+func (results alternativeResults) selectEach(selectKey func(cty.Value) alternativeResults) alternativeResults {
+	result := alternativeResults{guaranteed: results.guaranteed}
+	for _, index := range results.values {
+		if !index.IsKnown() || index.ContainsMarked() {
+			return singleResult(cty.DynamicVal, false)
+		}
+
+		child := selectKey(index)
+		if len(results.values) == 1 {
+			child.guaranteed = child.guaranteed && results.guaranteed
+
+			return child
+		}
+
+		result.guaranteed = result.guaranteed && child.guaranteed
+		result.values = append(result.values, child.values...)
 	}
 
-	return collection.traverse(hcl.Traversal{hcl.TraverseIndex{Key: value, SrcRange: expr.BracketRange}})
+	return result
 }
 
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
@@ -334,23 +372,7 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	case "merge":
 		return reader.collectionCall(call, stdlib.MergeFunc)
 	case "reverse":
-		if !call.ExpandFinal && len(call.Args) == 1 {
-			input := reader.alternative(call.Args[0])
-			if len(input.values) == 0 {
-				return input
-			}
-
-			if input.sequence != nil {
-				input.sequence = slices.Clone(input.sequence)
-				slices.Reverse(input.sequence)
-
-				return input
-			}
-
-			return applyCollection(stdlib.ReverseListFunc, []cty.Value{input.value()}, input.guaranteed)
-		}
-
-		return reader.collectionCall(call, stdlib.ReverseListFunc)
+		return reader.reverseAlternatives(call)
 	}
 
 	if call.ExpandFinal {
@@ -369,6 +391,8 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 		}
 	case "lookup":
 		return reader.lookupAlternatives(call.Args)
+	case "coalescelist":
+		return reader.coalesceLists(call.Args)
 	case "concat":
 		return reader.concatAlternatives(call.Args)
 	case "try":
@@ -392,6 +416,26 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	return singleResult(cty.DynamicVal, false)
 }
 
+func (reader expressionReader) reverseAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	if !call.ExpandFinal && len(call.Args) == 1 {
+		input := reader.alternative(call.Args[0])
+		if len(input.values) == 0 {
+			return input
+		}
+
+		if input.sequence != nil {
+			input.sequence = slices.Clone(input.sequence)
+			slices.Reverse(input.sequence)
+
+			return input
+		}
+
+		return applyCollection(stdlib.ReverseListFunc, []cty.Value{input.value()}, input.guaranteed)
+	}
+
+	return reader.collectionCall(call, stdlib.ReverseListFunc)
+}
+
 // A lookup can return a public value even when evaluating the collection or
 // its unused default could fail. Preserve those operands' success guarantees
 // and verify every possible map default against the element type.
@@ -405,37 +449,43 @@ func (reader expressionReader) lookupAlternatives(args []hclsyntax.Expression) a
 	key := reader.alternative(args[1])
 	table := source.value()
 
-	index, err := convert.Convert(key.value(), cty.String)
-	if err != nil || !knownCollection(table) || !index.IsKnown() || index.IsNull() || index.IsMarked() {
+	if !knownCollection(table) {
 		return uncertain
 	}
 
-	operands := []cty.Value{table, index}
-	guaranteed := source.guaranteed && key.guaranteed
+	guaranteed := source.guaranteed
+
+	var fallback []cty.Value
 
 	if len(args) == lookupWithDefault {
-		fallback := reader.alternative(args[2])
-		if len(fallback.values) == 0 {
-			return fallback
+		input := reader.alternative(args[2])
+		if len(input.values) == 0 {
+			return input
 		}
 
-		guaranteed = guaranteed && fallback.guaranteed
-
+		guaranteed = guaranteed && input.guaranteed
 		if table.Type().IsMapType() {
-			target := typeConstraint{typ: table.Type().ElementType()}
-			guaranteed = guaranteed && target.acceptsResults(fallback)
+			guaranteed = guaranteed && (typeConstraint{typ: table.Type().ElementType()}).acceptsResults(input)
 		}
 
-		operands = append(operands, fallback.value())
+		fallback = []cty.Value{input.value()}
 	}
 
-	value, err := iteratorFunctions["lookup"].Call(operands)
-	if err != nil || value.Type() == cty.DynamicPseudoType {
-		// Multiple reachable defaults can have different conversion behavior.
-		return uncertain
-	}
+	return key.selectEach(func(selector cty.Value) alternativeResults {
+		index, err := convert.Convert(selector, cty.String)
+		if err != nil || index.IsNull() {
+			return uncertain
+		}
 
-	return singleResult(value, guaranteed)
+		operands := append([]cty.Value{table, index}, fallback...)
+
+		value, err := iteratorFunctions["lookup"].Call(operands)
+		if err != nil || value.Type() == cty.DynamicPseudoType {
+			return uncertain
+		}
+
+		return singleResult(value, guaranteed)
+	})
 }
 
 func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, operation function.Function) alternativeResults {
