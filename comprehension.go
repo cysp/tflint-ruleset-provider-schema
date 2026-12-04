@@ -95,11 +95,21 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 // A single unresolved filter makes HCL's whole tuple unknown. Publicly true
 // iterations still produce elements, even after an uncertain position.
 func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input cty.Value) shape {
-	result := shape{restricted: true}
-
-	if exact, ok := reader.invariantProjection(loop); ok {
-		return exact.shape(reader, loop.Range())
+	alternatives, ok := reader.booleanProjections(loop)
+	if ok && len(alternatives.values) == 1 {
+		return alternatives.shape(reader, loop.Range())
 	}
+
+	result := reader.independentIterations(loop, input)
+	if ok {
+		alternatives.addCommonRows(reader, &result, loop.Range())
+	}
+
+	return result
+}
+
+func (reader expressionReader) independentIterations(loop *hclsyntax.ForExpr, input cty.Value) shape {
+	result := shape{restricted: true}
 
 	if loop.Group {
 		return reader.forAlternatives(loop).memberShape(loop.Range())
@@ -212,8 +222,13 @@ func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr, input 
 func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternativeResults {
 	result := reader.projectAlternatives(loop, reader.alternative(loop.CollExpr))
 	if len(result.values) != 0 && !knownCollection(result.value()) {
-		if exact, ok := reader.invariantProjection(loop); ok {
-			return exact
+		if alternatives, ok := reader.booleanProjections(loop); ok {
+			if len(alternatives.values) == 1 {
+				return alternatives
+			}
+			// Keep the authored rows and their positions for collection operations.
+			result.values = alternatives.values
+			result.guaranteed = alternatives.guaranteed
 		}
 	}
 

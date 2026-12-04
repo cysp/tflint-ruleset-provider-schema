@@ -44,6 +44,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("collection projections", testCollectionProjections)
 	t.Run("shared fallbacks", testSharedFallbacks)
 	t.Run("complementary filters", testComplementaryFilters)
+	t.Run("filter locals", testFilterLocals)
 	t.Run("string sets", testStringSets)
 	t.Run("finite set expressions", testFiniteSetExpressions)
 	t.Run("deferred collections", testDeferredCollections)
