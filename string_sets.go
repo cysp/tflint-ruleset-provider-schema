@@ -139,7 +139,17 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 	}
 
 	return reader.withCollectionOperands(call, func(args []alternativeResults, guaranteed bool) alternativeResults {
-		return combineStringSets(name, args, guaranteed)
+		result := combineStringSets(name, args, guaranteed)
+		if result.stringSet == nil && name == "toset" && len(args) == 1 {
+			// An unknown member prevents finite membership bounds, but a
+			// safe element conversion still establishes a successful set.
+			if set, ok := reader.value(call); ok && partialSet(set) && !set.ContainsMarked() &&
+				(typeConstraint{typ: set.Type()}).acceptsInput(args[0], true) {
+				return singleResult(set, guaranteed)
+			}
+		}
+
+		return result
 	})
 }
 
@@ -238,6 +248,14 @@ func (reader expressionReader) containsResult(collection, needle hclsyntax.Expre
 			result = cty.True
 		} else if !input.stringSet.possible.Has(name) {
 			result = cty.False
+		}
+	} else if needle := item.value(); needle.IsWhollyKnown() && !needle.ContainsMarked() {
+		for _, row := range input.sequence {
+			if row.required && len(row.body.values) != 0 && !slices.ContainsFunc(row.body.values, func(value cty.Value) bool { return !value.RawEquals(needle) }) {
+				result = cty.True
+
+				break
+			}
 		}
 	}
 

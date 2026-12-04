@@ -222,3 +222,61 @@ func (reader expressionReader) coalesceLists(args []hclsyntax.Expression) altern
 
 	return result
 }
+
+// A partial set has no observable positions. Known members common to every
+// alternative must survive, while unknown members can coalesce. Preserve the
+// resulting length interval separately from the mandatory rows.
+func unorderedSetSequence(sets []cty.Value, guaranteed bool) (alternativeResults, bool) {
+	typ := sets[0].Type()
+	if !typ.IsSetType() {
+		return alternativeResults{}, false
+	}
+
+	elem := typ.ElementType()
+	possible, required := cty.NewValueSet(elem), cty.NewValueSet(elem)
+
+	var extras orderedRows
+
+	minimum, maximum := math.MaxInt, 0
+
+	for i, set := range sets {
+		if !knownCollection(set) || !set.Type().Equals(typ) || set.ContainsMarked() {
+			return alternativeResults{}, false
+		}
+
+		members := cty.NewValueSet(elem)
+
+		for _, value := range set.Elements() {
+			if value.IsWhollyKnown() {
+				members.Add(value)
+			} else {
+				extras = append(extras, collectionRow{body: singleResult(value, true), unordered: true})
+			}
+		}
+
+		if i == 0 {
+			required = members
+		} else {
+			required = required.Intersection(members)
+		}
+
+		possible = possible.Union(members)
+
+		lower := members.Length()
+		if set.LengthInt() > 0 {
+			lower = max(lower, 1)
+		}
+
+		minimum, maximum = min(minimum, lower), max(maximum, set.LengthInt())
+	}
+
+	list := cty.UnknownVal(cty.List(elem)).Refine().NotNull().CollectionLengthLowerBound(minimum).CollectionLengthUpperBound(maximum).NewValue()
+	result := singleResult(list, guaranteed)
+
+	result.sequence = extras
+	for _, member := range possible.Values() {
+		result.sequence = append(result.sequence, collectionRow{required: required.Has(member), unordered: true, body: singleResult(member, true)})
+	}
+
+	return result, true
+}

@@ -107,6 +107,7 @@ type expressionReader struct {
 	locals               hcl.Attributes
 	resolved             map[string]shape
 	active               map[hcl.Expression]bool
+	checkingOrder        map[hcl.Range]bool
 	template             *jsonTemplate
 }
 
