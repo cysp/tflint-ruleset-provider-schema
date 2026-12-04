@@ -40,11 +40,16 @@ func testNullableChoices(t *testing.T) {
 			})
 		}
 	}
+	// Repair the independent outer key after verifying it survived the row repairs.
+	path := filepath.Join(root, "selection.tf")
+	write(t, path, []byte(strings.Replace(string(read(t, path)), "sibling = true", "", 1)))
+	checkFindings(t, root, conversionRule, "warning", "The declared object type", nil)
 }
 
 func nullableChoiceFindings(guard string, repaired bool) []finding {
+	findings := []finding{{"nullable_choices/selection.tf:24,5-12", `"sibling".`}}
 	if repaired {
-		return nil
+		return findings
 	}
 
 	const hint = `"` + statusTypo + `". Did you mean "disabled"?`
@@ -61,7 +66,12 @@ func nullableChoiceFindings(guard string, repaired bool) []finding {
 		spans = append(spans, "48,23-51,5", "66,11-121")
 	}
 
-	var findings []finding
+	if guard == "true" || guard == "false" {
+		for _, span := range []string{"2,31-116", "6,31-116", "10,24-109", "14,24-109", "18,31-116", "25,15-117"} {
+			findings = append(findings, finding{"nullable_choices/selection.tf:" + span, hint})
+		}
+	}
+
 	for _, span := range spans {
 		findings = append(findings, finding{"nullable_choices/main.tf:" + span, hint})
 	}
@@ -80,6 +90,11 @@ func checkNullablePlan(t *testing.T, plan tfjson.Plan, guard string, repaired bo
 		selected = good
 	}
 
+	for _, kind := range []string{"object", "map", "list", "tuple", "default"} {
+		checkOutput(t, plan, "selected_"+kind, guard != "null")
+	}
+
+	checkOutput(t, plan, "ordinary_sibling", map[string]any{"row": selected})
 	checkOutput(t, plan, "caught_match", selected)
 	checkOutput(t, plan, "caught_conversion", selected)
 	checkOutput(t, plan, "wrapped_object", selected)
