@@ -182,6 +182,31 @@ func (reader expressionReader) conversionEvidence(call *hclsyntax.FunctionCallEx
 	return possibleValue
 }
 
+// The host may not implement Terraform's explicit convert function. A
+// concrete public operand can use the same constraint and defaults as a
+// declared conversion. Never project a private value to infer its shape.
+func (reader expressionReader) conversionResult(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	input := reader.alternative(call.Args[0])
+	if len(input.values) == 0 {
+		return input
+	}
+
+	value := input.value()
+	target := parseConstraint(call.Args[1])
+
+	marked, unavailable := reader.inputProtection(call.Args[0])
+	if target.typ == cty.NilType || !value.IsWhollyKnown() || value.ContainsMarked() || marked || unavailable || reader.protectedLookup(call.Args[0]) {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	result, ok := target.convert(value)
+	if !ok {
+		return alternativeResults{}
+	}
+
+	return singleResult(result, input.guaranteed)
+}
+
 // HCL's local evaluator has no Terraform function table. Its missing-function
 // diagnostic describes this evaluation context.
 func callsFunction(node hclsyntax.Node) bool {

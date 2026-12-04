@@ -109,7 +109,10 @@ can select a row when it is the only possible match.
 When every possible set member is a known public string, `setunion` retains
 a required member from any operand. `setintersection` requires it in every operand, and
 `setsubtract` requires it on the left and excludes every possible match on
-the right. A comprehension can use those members to select object rows.
+the right. A fixed list or tuple of operands passed with `...` supplies the
+same evidence as positional arguments. An empty numeric set can unify with a
+string operand, including when its type comes from `convert([], set(number))`.
+A comprehension can use those members to select object rows.
 `sort(tolist(...))` also establishes the string order. An optional earlier
 member can still move the row at a fixed index. When a member is protected,
 unresolved, null or requires element coercion, these bounds are unavailable.

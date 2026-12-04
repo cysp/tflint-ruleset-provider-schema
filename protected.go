@@ -126,23 +126,18 @@ func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool)
 }
 
 func (reader expressionReader) localInputProtection(expr hcl.Expression, seen map[string]bool) (bool, bool) {
-	var marked, unavailable bool
-
-	if node, ok := expr.(hclsyntax.Node); ok {
-		_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
-			if call, ok := child.(*hclsyntax.FunctionCallExpr); ok && strings.TrimPrefix(call.Name, "core::") == "sensitive" {
-				marked = true
-			}
-
-			return nil
-		})
-	}
-
+	marked, typeRefs := protectionSyntax(expr)
 	if marked {
 		return true, false
 	}
 
+	unavailable := false
+
 	for _, ref := range expr.Variables() {
+		if typeRefs[ref.SourceRange()] {
+			continue
+		}
+
 		if input := reader.variableDeclaration(ref); input != cty.NilVal && input.IsMarked() {
 			return true, false
 		}
@@ -165,6 +160,48 @@ func (reader expressionReader) localInputProtection(expr hcl.Expression, seen ma
 	}
 
 	return false, unavailable
+}
+
+// The type argument to convert is syntax. Its keywords are not references
+// to values, even when they occur inside a larger expression.
+func protectionSyntax(expr hcl.Expression) (bool, map[hcl.Range]bool) {
+	node, ok := expr.(hclsyntax.Node)
+	if !ok {
+		return false, nil
+	}
+
+	var (
+		marked   bool
+		typeRefs map[hcl.Range]bool
+	)
+
+	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
+		call, ok := child.(*hclsyntax.FunctionCallExpr)
+		if !ok {
+			return nil
+		}
+
+		switch strings.TrimPrefix(call.Name, "core::") {
+		case "sensitive":
+			marked = true
+		case "convert":
+			if len(call.Args) != 2 || call.ExpandFinal || parseConstraint(call.Args[1]).typ == cty.NilType {
+				return nil
+			}
+
+			if typeRefs == nil {
+				typeRefs = map[hcl.Range]bool{}
+			}
+
+			for _, ref := range call.Args[1].Variables() {
+				typeRefs[ref.SourceRange()] = true
+			}
+		}
+
+		return nil
+	})
+
+	return marked, typeRefs
 }
 
 func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool) bool {
