@@ -215,6 +215,10 @@ func (results alternativeResults) source(span hcl.Range) sourceExpr {
 }
 
 func (results alternativeResults) shape(reader expressionReader, span hcl.Range) shape {
+	if results.objectRows != nil {
+		return results.memberShape(span)
+	}
+
 	if rows := results.sequenceRows(); rows != nil {
 		return rows.shape(span)
 	}

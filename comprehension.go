@@ -29,7 +29,7 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 	if partialSet(input) && (expr.KeyExpr == nil || expr.Group) {
 		evidence := reader.forAlternatives(expr)
 		if expr.Group {
-			return evidence.groupShape(expr.Range())
+			return evidence.memberShape(expr.Range())
 		}
 
 		result := evidence.sequence.shape(expr.Range())
@@ -102,7 +102,7 @@ func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input
 	}
 
 	if loop.Group {
-		return reader.forAlternatives(loop).groupShape(loop.Range())
+		return reader.forAlternatives(loop).memberShape(loop.Range())
 	}
 
 	if loop.KeyExpr != nil || !knownCollection(input) {
@@ -136,8 +136,8 @@ func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input
 	return result
 }
 
-func (reader expressionReader) recoveredProjection(loop *hclsyntax.ForExpr, host cty.Value) (shape, bool) {
-	if loop.KeyExpr != nil || !knownCollection(host) || !reader.unresolvedInputs(loop.CollExpr, map[string]bool{}) {
+func (reader expressionReader) recoveredProjection(loop *hclsyntax.ForExpr, source cty.Value) (shape, bool) {
+	if !knownCollection(source) || !reader.unresolvedInputs(loop.CollExpr, map[string]bool{}) {
 		return shape{}, false
 	}
 
@@ -148,7 +148,12 @@ func (reader expressionReader) recoveredProjection(loop *hclsyntax.ForExpr, host
 		return shape{}, false
 	}
 
-	projected := reader.projectAlternatives(loop, input).sequence.shape(loop.Range())
+	result := reader.projectAlternatives(loop, input)
+	if loop.KeyExpr != nil {
+		return result.memberShape(loop.Range()), true
+	}
+
+	projected := result.sequence.shape(loop.Range())
 	projected.restricted = true
 
 	return projected, true
@@ -235,10 +240,23 @@ func (reader expressionReader) projectAlternatives(loop *hclsyntax.ForExpr, inpu
 		input.sequence = input.stringSet.rows(false)
 	}
 
-	if rows := input.sequenceRows(); rows != nil && loop.KeyExpr == nil {
-		input.sequence = rows
+	if rows := input.sequenceRows(); rows != nil {
+		var fixed map[int]cty.Value
 
-		return projectTupleRows(loop, input, operand)
+		recovered := slices.ContainsFunc(rows, func(row collectionRow) bool { return row.body.hasChoices() })
+		if recovered {
+			fixed = reader.stableHostRows(loop, rows)
+		}
+
+		if loop.KeyExpr == nil {
+			input.sequence = rows
+
+			return projectTupleRows(loop, input, operand, fixed)
+		}
+
+		if recovered {
+			return projectKeyedRows(loop, rows, input.guaranteed, operand, fixed)
+		}
 	}
 
 	if partialSet(input.value()) {
@@ -335,9 +353,7 @@ func groupedRows(members map[string]orderedRows, grouped, guaranteed bool) alter
 	result := singleResult(cty.DynamicVal, guaranteed)
 	// Group members retain input order; Terraform orders the outer names.
 	result.objectRows = orderedRows{}
-	if grouped {
-		result.children = make(map[string]alternativeResults, len(members))
-	}
+	result.children = make(map[string]alternativeResults, len(members))
 
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		group := members[name]
@@ -345,9 +361,10 @@ func groupedRows(members map[string]orderedRows, grouped, guaranteed bool) alter
 		row := group[0]
 		if grouped {
 			row = group.asGroup(guaranteed)
-			if row.required {
-				result.children[name] = row.body
-			}
+		}
+
+		if row.required {
+			result.children[name] = row.body
 		}
 
 		result.objectRows = append(result.objectRows, row)
@@ -367,14 +384,13 @@ func (rows orderedRows) asGroup(guaranteed bool) collectionRow {
 	return collectionRow{body: body, required: slices.ContainsFunc(rows, func(row collectionRow) bool { return row.required })}
 }
 
-// Only the groups containing a required row can be selected unconditionally.
-func (groups alternativeResults) groupShape(span hcl.Range) shape {
+// Only names containing a required row can be selected unconditionally.
+func (groups alternativeResults) memberShape(span hcl.Range) shape {
 	result := shape{restricted: true, present: map[string]bool{}}
 
 	for name, group := range groups.children {
-		item := &generatedGroup{hcl.StaticExpr(cty.DynamicVal, span), group.sequence.shape(span)}
 		result.present[name] = true
-		result.items = append(result.items, objectItem{name: name, literal: true, keyRange: span, value: sourceExpr{expr: item}})
+		result.items = append(result.items, objectItem{name: name, literal: true, keyRange: span, value: group.source(span)})
 	}
 
 	return result

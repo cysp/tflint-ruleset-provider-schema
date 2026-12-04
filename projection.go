@@ -221,7 +221,7 @@ func (operand iterationOperand) filter(loop *hclsyntax.ForExpr, bindings map[str
 
 // A filter can select exactly one row even when its input length varies.
 // Once an input position can shift, only the value binding remains reliable.
-func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand iterationOperand) alternativeResults {
+func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand iterationOperand, observed map[int]cty.Value) alternativeResults {
 	result := singleResult(cty.DynamicVal, input.guaranteed)
 	result.sequence = orderedRows{}
 	fixed := true
@@ -235,6 +235,12 @@ func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand
 		}
 
 		fixed = fixed && row.required && !row.unordered
+
+		if value, found := observed[i]; found {
+			result.sequence = append(result.sequence, collectionRow{required: true, body: singleResult(value, true)})
+
+			continue
+		}
 
 		projected, ok := projectTupleRow(loop, key, row, operand)
 		if !ok {
@@ -289,4 +295,99 @@ func projectTupleRow(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, 
 	}
 
 	return projected, true
+}
+
+// A key can select a row only when all of that row's alternatives agree on
+// its name and pass the filter. Distinct rows can share a name when grouped.
+func projectKeyedRows(loop *hclsyntax.ForExpr, rows orderedRows, guaranteed bool, operand iterationOperand, observed map[int]cty.Value) alternativeResults {
+	members := map[string]orderedRows{}
+	fixed := true
+
+	for i, row := range rows {
+		key := cty.UnknownVal(cty.Number).RefineNotNull()
+		if fixed && !row.unordered {
+			key = cty.NumberIntVal(int64(i))
+		}
+
+		fixed = fixed && row.required && !row.unordered
+
+		choices, certain := keyedAlternatives(loop, key, row, operand, observed[i])
+		if choices == nil {
+			return singleResult(cty.DynamicVal, false)
+		}
+
+		guaranteed = guaranteed && certain
+
+		for name, member := range choices {
+			if _, duplicate := members[name]; duplicate && !loop.Group {
+				return singleResult(cty.DynamicVal, false)
+			}
+
+			members[name] = append(members[name], member)
+		}
+	}
+
+	return groupedRows(members, loop.Group, guaranteed)
+}
+
+func keyedAlternatives(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, operand iterationOperand, observed cty.Value) (map[string]collectionRow, bool) {
+	operand = operand.withChildren(loop.ValVar, row.body)
+	result := map[string]collectionRow{}
+
+	if observed != cty.NilVal {
+		name, known := operand(loop.KeyExpr, iterationVariables(loop, key, row.body.value())).keyName()
+		if known {
+			result[name] = collectionRow{required: true, body: singleResult(observed, true)}
+
+			return result, true
+		}
+	}
+
+	required := row.required
+	guaranteed := true
+
+	for _, value := range row.body.values {
+		vars := iterationVariables(loop, key, value)
+
+		keep, valid := operand.filter(loop, vars)
+		if keep == cty.NilVal {
+			return nil, false
+		}
+
+		guaranteed = guaranteed && valid
+		required = required && keep.IsKnown() && keep.True()
+
+		if keep.IsKnown() && keep.False() {
+			continue
+		}
+
+		name, known := operand(loop.KeyExpr, vars).keyName()
+		if !known {
+			return nil, false
+		}
+
+		body := operand(loop.ValExpr, vars)
+		if len(body.values) == 0 {
+			return nil, false
+		}
+
+		guaranteed = guaranteed && body.guaranteed
+
+		member := result[name]
+		if len(member.body.values) == 0 {
+			member.body = body
+		} else {
+			member.body = alternativeResults{values: append(member.body.values, body.values...), guaranteed: member.body.guaranteed && body.guaranteed}
+		}
+
+		member.unordered = row.unordered
+		result[name] = member
+	}
+
+	for name, member := range result {
+		member.required = required && len(result) == 1
+		result[name] = member
+	}
+
+	return result, guaranteed
 }

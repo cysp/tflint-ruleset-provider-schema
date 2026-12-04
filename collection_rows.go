@@ -182,6 +182,8 @@ func (reader expressionReader) coalesceLists(args []hclsyntax.Expression) altern
 	result := alternativeResults{guaranteed: true}
 	reachable := true
 
+	var selected *alternativeResults
+
 	for _, arg := range args {
 		input := reader.alternative(arg)
 		if len(input.values) == 0 {
@@ -204,10 +206,19 @@ func (reader expressionReader) coalesceLists(args []hclsyntax.Expression) altern
 			}
 		}
 
+		if reachable && !maySkip && len(result.values) == len(input.values) {
+			selected = &input
+		}
+
 		reachable = reachable && maySkip
 	}
 
 	result.guaranteed = result.guaranteed && !reachable
+	if selected != nil {
+		selected.guaranteed = result.guaranteed
+
+		return *selected
+	}
 
 	return result
 }
