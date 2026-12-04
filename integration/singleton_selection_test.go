@@ -27,6 +27,8 @@ func testSingletonSelection(t *testing.T) {
 		{"singleton_selection/main.tf:100,11-30", message},
 		{"singleton_selection/main.tf:130,23-61", message},
 		{"singleton_selection/main.tf:134,23-66", message},
+		{"singleton_selection/main.tf:139,11-30", message},
+		{"singleton_selection/main.tf:147,19-51", message},
 		{"singleton_selection/main.tf:114,15-88", message},
 	}
 
@@ -58,7 +60,7 @@ func testSingletonSelection(t *testing.T) {
 					if !repaired {
 						withKey = append(withKey, finding{"singleton_selection/main.tf:37,39-48", message},
 							finding{"singleton_selection/main.tf:118,23-63", message},
-							finding{"singleton_selection/main.tf:126,23-62", message})
+							finding{"singleton_selection/main.tf:126,23-62", message}, finding{"singleton_selection/main.tf:143,23-62", message})
 					}
 				} else {
 					write(t, filepath.Join(root, "binding.auto.tfvars"), []byte("maybe = null\n"))
@@ -90,6 +92,11 @@ func testSingletonSelection(t *testing.T) {
 				checkOutput(t, plan, "maybe_index", caught)
 				checkOutput(t, plan, "nonnull_one", true)
 				checkOutput(t, plan, "nonnull_index", true)
+				checkOutput(t, plan, "sole_tuple", []any{map[string]any{"disabled": repaired, "note": key}})
+				checkOutput(t, plan, "nullable_tuple", caught)
+				checkOutput(t, plan, "positional_tuple", repaired)
+				checkOutput(t, plan, "wrong_position", false)
+				checkOutput(t, plan, "wrong_length", false)
 				checkOutput(t, plan, "sole_with_private_value", map[string]any{"disabled": repaired, "note": key})
 			})
 		}
