@@ -412,12 +412,16 @@ func (results alternativeResults) selectEach(selectKey func(cty.Value) alternati
 }
 
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
+	const binaryArity = 2
+
 	name := strings.TrimPrefix(call.Name, "core::")
 	switch name {
 	case "merge":
 		return reader.collectionCall(call, stdlib.MergeFunc)
 	case "reverse":
 		return reader.reverseAlternatives(call)
+	case "toset", "setsubtract", "setintersection", "setunion":
+		return reader.stringSetCall(call)
 	}
 
 	if call.ExpandFinal {
@@ -429,8 +433,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 		if len(call.Args) == 1 {
 			return reader.alternative(call.Args[0]).unaryCall(name)
 		}
-	case "toset", "setsubtract", "setintersection", "setunion":
-		return reader.stringSetCall(call)
+	case "convert":
+		if len(call.Args) == binaryArity {
+			return reader.conversionResult(call)
+		}
 	case "tolist", "sort":
 		return reader.stringSetList(call)
 	case "lookup":
@@ -533,31 +539,79 @@ func (reader expressionReader) lookupAlternatives(args []hclsyntax.Expression) a
 }
 
 func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, operation function.Function) alternativeResults {
-	args := make([]cty.Value, 0, len(call.Args))
-	guaranteed := true
-
-	for i, arg := range call.Args {
-		input := reader.alternative(arg)
-		if len(input.values) == 0 {
-			return input
+	return reader.withCollectionOperands(call, func(args []alternativeResults, guaranteed bool) alternativeResults {
+		values := make([]cty.Value, len(args))
+		for i, arg := range args {
+			values[i] = arg.value()
 		}
 
-		value := input.value()
-		guaranteed = guaranteed && input.guaranteed
+		return applyCollection(operation, values, guaranteed)
+	})
+}
 
+// Terraform evaluates every operand, including the final tuple/list/set
+// supplied through argument expansion, before invoking the function.
+func (reader expressionReader) withCollectionOperands(call *hclsyntax.FunctionCallExpr, apply func([]alternativeResults, bool) alternativeResults) alternativeResults {
+	args := make([]alternativeResults, 0, len(call.Args))
+	guaranteed := true
+
+	for i, expr := range call.Args {
+		arg := reader.alternative(expr)
+		if len(arg.values) == 0 {
+			return arg
+		}
+
+		guaranteed = guaranteed && arg.guaranteed
 		if call.ExpandFinal && i == len(call.Args)-1 {
-			typ := value.Type()
-			if !knownCollection(value) || typ.IsMapType() || typ.IsObjectType() || typ.IsSetType() && !value.IsWhollyKnown() {
+			expanded, ok := arg.expandedOperands()
+			if !ok {
 				return singleResult(cty.DynamicVal, false)
 			}
 
-			args = append(args, value.AsValueSlice()...)
+			args = append(args, expanded...)
 		} else {
-			args = append(args, value)
+			args = append(args, arg)
 		}
 	}
 
-	return applyCollection(operation, args, guaranteed)
+	return apply(args, guaranteed)
+}
+
+// Expanding a fixed tuple or list passes each element in order, retaining
+// evidence associated with constructor children. A set needs concrete order.
+func (results alternativeResults) expandedOperands() ([]alternativeResults, bool) {
+	if results.sequence != nil {
+		args := make([]alternativeResults, 0, len(results.sequence))
+		for _, row := range results.sequence {
+			if !row.required || row.unordered {
+				return nil, false
+			}
+
+			args = append(args, row.body)
+		}
+
+		return args, true
+	}
+
+	value := results.value()
+	typ := value.Type()
+
+	ordered := typ.IsListType() || typ.IsTupleType() || typ.IsSetType() && value.IsWhollyKnown()
+	if !knownCollection(value) || !ordered {
+		return nil, false
+	}
+
+	operands := make([]alternativeResults, 0, value.LengthInt())
+	for key, v := range value.Elements() {
+		child := singleResult(v, results.guaranteed)
+		if selected, ok := results.selectedChild(hcl.TraverseIndex{Key: key}); ok {
+			child = selected
+		}
+
+		operands = append(operands, child)
+	}
+
+	return operands, true
 }
 
 func applyCollection(operation function.Function, args []cty.Value, guaranteed bool) alternativeResults {

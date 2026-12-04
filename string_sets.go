@@ -134,11 +134,18 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 	unknown := singleResult(cty.DynamicVal, false)
 
 	name := strings.TrimPrefix(call.Name, "core::")
-	if len(call.Args) == 0 || (name == "setsubtract" && len(call.Args) != 2) || (name == "toset" && len(call.Args) != 1) {
+	if marked, unavailable := reader.inputProtection(call); marked || unavailable || reader.protectedLookup(call) {
 		return unknown
 	}
 
-	if marked, unavailable := reader.inputProtection(call); marked || unavailable || reader.protectedLookup(call) {
+	return reader.withCollectionOperands(call, func(args []alternativeResults, guaranteed bool) alternativeResults {
+		return combineStringSets(name, args, guaranteed)
+	})
+}
+
+func combineStringSets(name string, args []alternativeResults, guaranteed bool) alternativeResults {
+	unknown := singleResult(cty.DynamicVal, false)
+	if len(args) == 0 || (name == "setsubtract" && len(args) != 2) || (name == "toset" && len(args) != 1) {
 		return unknown
 	}
 
@@ -147,14 +154,8 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 		needsString, hasString bool
 	)
 
-	guaranteed := true
-
-	for i, expr := range call.Args {
-		input := reader.alternative(expr)
-		if len(input.values) == 0 {
-			return input
-		}
-
+	for i, input := range args {
+		guaranteed = guaranteed && input.guaranteed
 		operand, valid := input.membership()
 		if !valid {
 			if !emptyUnifiesWithString(input.value()) {
@@ -173,7 +174,6 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 			members = members.combine(operand, name)
 		}
 
-		guaranteed = guaranteed && input.guaranteed
 	}
 
 	if needsString && !hasString {
