@@ -130,8 +130,8 @@ func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
 }
 
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
-	if results.sequence != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
-		return target.acceptsAlternative(cty.TupleVal(results.sequence.possibleElements()))
+	if rows := results.conversionRows(); rows != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
+		return target.acceptsAlternative(cty.TupleVal(rows.possibleElements()))
 	}
 
 	for _, possible := range results.values {

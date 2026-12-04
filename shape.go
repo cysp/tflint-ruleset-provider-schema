@@ -238,20 +238,20 @@ func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) sh
 	switch strings.TrimPrefix(call.Name, "core::") {
 	case "values", "reverse", "one":
 		if !call.ExpandFinal && len(call.Args) == 1 {
-			result := reader.functionAlternatives(call)
-			if result.sequence != nil {
-				return result.sequence.shape(call.Range())
-			}
-
-			return shapeFromValue(result.value(), call.Range())
+			return reader.functionAlternatives(call).shape(reader, call.Range())
 		}
 	case "concat":
 		return reader.concat(call)
 	case "merge":
 		return reader.merge(call)
-	case "try":
-		if !call.ExpandFinal && reader.protectedLookup(call) {
-			return reader.protectedTry(call)
+	case "try", "lookup", "coalescelist":
+		if !call.ExpandFinal {
+			value, ok := reader.publicOperand(call)
+
+			marked, _ := reader.inputProtection(call)
+			if !ok || !value.IsWhollyKnown() || marked {
+				return reader.fallbackShape(call)
+			}
 		}
 	}
 
