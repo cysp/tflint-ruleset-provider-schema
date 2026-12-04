@@ -280,8 +280,15 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 // An unknown host value can pass a conversion that the selected row cannot.
 // Prefer public evidence for the recovered operand when it is available.
 func (target typeConstraint) publicConversionInput(reader expressionReader, expr hcl.Expression, value cty.Value) (cty.Value, bool) {
-	if !value.IsKnown() || reader.explicit && !value.IsWhollyKnown() {
+	// The host can supply a folded object even when an unresolved guard could
+	// make its selection fail. Such an error bypasses an explicit conversion.
+	folded := reader.explicit && value.IsKnown() && reader.unresolvedInputs(expr, map[string]bool{})
+	if folded || !value.IsKnown() || reader.explicit && !value.IsWhollyKnown() {
 		results := reader.reconstructAlternative(expr)
+		if folded && !results.guaranteed {
+			return cty.NilVal, false
+		}
+
 		if known := results.value(); !value.IsKnown() && known.IsKnown() || results.hasChoices() {
 			return known, target.acceptsInput(results, reader.explicit)
 		}

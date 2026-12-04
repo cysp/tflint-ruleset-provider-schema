@@ -1,0 +1,117 @@
+package main
+
+import (
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+)
+
+// Use a public operand or its declared type. A conversion accepted for an
+// unknown value may still fail when bound (for example, string to Boolean).
+func (input alternativeResults) operand(typ cty.Type) (cty.Value, bool) {
+	result := cty.NilVal
+	safe, nonNull := true, true
+
+	for _, value := range input.values {
+		if value.ContainsMarked() {
+			value = opaqueValue(value)
+		}
+
+		converted, err := convert.Convert(value, typ)
+		if err != nil {
+			safe = false
+
+			continue
+		}
+
+		safe = safe && (value.IsWhollyKnown() || typ == cty.DynamicPseudoType || value.Type().Equals(typ) || convert.GetConversion(value.Type(), typ) != nil)
+		nonNull = nonNull && converted.Range().DefinitelyNotNull()
+
+		switch {
+		case result == cty.NilVal:
+			result = converted
+		case !result.RawEquals(converted):
+			result = cty.UnknownVal(typ)
+		}
+	}
+
+	if result != cty.NilVal && !result.IsKnown() && nonNull {
+		result = result.RefineNotNull()
+	}
+
+	return result, safe && result != cty.NilVal
+}
+
+// HCL converts operands before it applies short-circuiting. Boolean operators
+// are total on their accepted argument domain. Arithmetic can still fail for
+// particular numbers, so an unknown numeric result alone cannot prove success.
+func (reader expressionReader) operatorResult(operation *hclsyntax.Operation, operands ...hclsyntax.Expression) alternativeResults {
+	params := operation.Impl.Params()
+	values := make([]cty.Value, len(operands))
+	total, known := true, true
+	canConvert := true
+	controls := false
+
+	for i, expr := range operands {
+		input := reader.alternative(expr)
+		// Type conversion is eager even on a short-circuited operand.
+		v, safe := input.operand(params[i].Type)
+		if v == cty.NilVal {
+			return alternativeResults{}
+		}
+
+		values[i] = v
+		canConvert = canConvert && safe
+		total = total && input.guaranteed && (params[i].AllowNull || v.Range().DefinitelyNotNull())
+		known = known && v.IsWhollyKnown()
+
+		if operation.ShortCircuit != nil && input.guaranteed && v.IsKnown() && !v.IsNull() && v.True() == (operation == hclsyntax.OpLogicalOr) {
+			controls = true
+		}
+	}
+
+	if controls && canConvert {
+		return singleResult(cty.BoolVal(operation == hclsyntax.OpLogicalOr), true)
+	}
+
+	if known {
+		value, err := operation.Impl.Call(values)
+		if err != nil {
+			return alternativeResults{}
+		}
+
+		return singleResult(value, total && canConvert)
+	}
+
+	return singleResult(cty.UnknownVal(operation.Type).RefineNotNull(), total && canConvert && operation.Type == cty.Bool)
+}
+
+// Length is defined for a non-null string or collection independently of
+// whether its elements are bound. Primitive conversions use cty's domain.
+func (input alternativeResults) unaryCall(name string) alternativeResults {
+	switch name {
+	case "values":
+		return input.objectValues()
+	case "one":
+		return input.onlyElement()
+	case "flatten":
+		return input.flattened()
+	case "length":
+		for _, value := range input.values {
+			if value.IsMarked() || !value.Range().DefinitelyNotNull() || !value.CanIterateElements() && value.Type() != cty.String {
+				input.guaranteed = false
+			}
+		}
+
+		return singleResult(cty.UnknownVal(cty.Number).RefineNotNull(), input.guaranteed && len(input.values) > 0)
+	}
+
+	typ := map[string]cty.Type{"tostring": cty.String, "tonumber": cty.Number, "tobool": cty.Bool}[name]
+	value, safe := input.operand(typ)
+
+	if value == cty.NilVal {
+		return alternativeResults{}
+	}
+
+	return singleResult(value, input.guaranteed && safe)
+}

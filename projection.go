@@ -167,7 +167,7 @@ func (operand iterationOperand) filter(loop *hclsyntax.ForExpr, bindings map[str
 		return cty.True, true
 	}
 
-	return operand(loop.CondExpr, bindings).boolean()
+	return operand(loop.CondExpr, bindings).guard()
 }
 
 // A filter can select exactly one row even when its input length varies.
@@ -214,12 +214,12 @@ func projectTupleRow(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, 
 	for _, value := range row.body.values {
 		vars := iterationVariables(loop, key, value)
 
-		keep, valid := operand.filter(loop, vars)
-		if !valid {
+		keep, guardGuaranteed := operand.filter(loop, vars)
+		if keep == cty.NilVal {
 			return collectionRow{}, false
 		}
 
-		projected.body.guaranteed = projected.body.guaranteed && keep.Range().DefinitelyNotNull()
+		projected.body.guaranteed = projected.body.guaranteed && guardGuaranteed
 
 		projected.required = projected.required && keep.IsKnown() && keep.True()
 		if keep.IsKnown() && keep.False() {

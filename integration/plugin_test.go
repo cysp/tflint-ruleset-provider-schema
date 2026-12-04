@@ -44,6 +44,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("collection projections", testCollectionProjections)
 	t.Run("shared fallbacks", testSharedFallbacks)
 	t.Run("string sets", testStringSets)
+	t.Run("folded guards", testFoldedGuards)
 	t.Run("nullable choices", testNullableChoices)
 	t.Run("required elements", testRequiredElements)
 	t.Run("protected length", testProtectedLength)

@@ -251,7 +251,7 @@ func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) sh
 			value, ok := reader.publicOperand(call)
 
 			marked, _ := reader.inputProtection(call)
-			if !ok || !value.IsWhollyKnown() || marked {
+			if !ok || !value.IsWhollyKnown() || marked || reader.unresolvedInputs(call, map[string]bool{}) {
 				return reader.fallbackShape(call)
 			}
 		}

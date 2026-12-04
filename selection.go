@@ -207,7 +207,7 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	}
 
 	value, ok := reader.value(expr)
-	if !ok || value.Type() == cty.DynamicPseudoType {
+	if !ok || value.Type() == cty.DynamicPseudoType && !value.IsKnown() {
 		return reader.reconstructAlternative(expr)
 	}
 
@@ -215,7 +215,7 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 		// HCL can fold equal arms or a fixed index before an input is
 		// bound. Its value on success does not prove evaluation succeeds.
 		if reader.unresolvedInputs(expr, map[string]bool{}) {
-			return singleResult(value, reader.foldedSuccess(expr))
+			return singleResult(value, reader.reconstructAlternative(expr).guaranteed)
 		}
 
 		return singleResult(value, true)
@@ -229,36 +229,6 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	}
 
 	return singleResult(value, false)
-}
-
-// A host-known binary result is deterministic once both operands produce
-// their single known values. Length also succeeds on a non-null string or
-// collection even when individual elements are unknown.
-func (reader expressionReader) foldedSuccess(expr hcl.Expression) bool {
-	switch node := unwrapValue(expr).(type) {
-	case *hclsyntax.BinaryOpExpr:
-		left := reader.alternative(node.LHS)
-		right := reader.alternative(node.RHS)
-
-		return left.guaranteed && right.guaranteed && left.value().IsWhollyKnown() && right.value().IsWhollyKnown()
-	case *hclsyntax.FunctionCallExpr:
-		if strings.TrimPrefix(node.Name, "core::") == "length" && !node.ExpandFinal && len(node.Args) == 1 {
-			input := reader.alternative(node.Args[0])
-			if !input.guaranteed {
-				return false
-			}
-
-			for _, value := range input.values {
-				if value.IsMarked() || !value.Range().DefinitelyNotNull() || (!value.CanIterateElements() && value.Type() != cty.String) {
-					return false
-				}
-			}
-
-			return len(input.values) > 0
-		}
-	}
-
-	return reader.reconstructAlternative(expr).guaranteed
 }
 
 func (reader expressionReader) unresolvedInputs(expr hcl.Expression, seen map[string]bool) bool {
@@ -304,6 +274,10 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	}
 
 	switch part := expr.(type) {
+	case *hclsyntax.BinaryOpExpr:
+		return reader.operatorResult(part.Op, part.LHS, part.RHS)
+	case *hclsyntax.UnaryOpExpr:
+		return reader.operatorResult(part.Op, part.Val)
 	case *hclsyntax.ScopeTraversalExpr:
 		return reader.referenceAlternatives(part)
 	case *hclsyntax.RelativeTraversalExpr:
@@ -325,21 +299,7 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 
 	list, diags := hcl.ExprList(expr)
 	if !diags.HasErrors() {
-		elements := make([]cty.Value, len(list))
-		result := alternativeResults{guaranteed: true}
-
-		for i, elem := range list {
-			child := reader.alternative(elem)
-			if len(child.values) == 0 {
-				return child
-			}
-
-			elements[i] = recordConstructorChild(&result, strconv.Itoa(i), child)
-		}
-
-		result.values = []cty.Value{cty.TupleVal(elements)}
-
-		return result
+		return reader.tupleAlternatives(list)
 	}
 
 	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
@@ -347,6 +307,24 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	}
 
 	return singleResult(cty.DynamicVal, false)
+}
+
+func (reader expressionReader) tupleAlternatives(list []hcl.Expression) alternativeResults {
+	elements := make([]cty.Value, len(list))
+	result := alternativeResults{guaranteed: true}
+
+	for i, elem := range list {
+		child := reader.alternative(elem)
+		if len(child.values) == 0 {
+			return child
+		}
+
+		elements[i] = recordConstructorChild(&result, strconv.Itoa(i), child)
+	}
+
+	result.values = []cty.Value{cty.TupleVal(elements)}
+
+	return result
 }
 
 func (reader expressionReader) objectAlternatives(expr hcl.Expression, pairs []hcl.KeyValuePair) alternativeResults {
@@ -447,23 +425,14 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
+	case "length", "tostring", "tonumber", "tobool", "flatten", "values", "one":
+		if len(call.Args) == 1 {
+			return reader.alternative(call.Args[0]).unaryCall(name)
+		}
 	case "toset", "setsubtract", "setintersection", "setunion":
 		return reader.stringSetCall(call)
 	case "tolist", "sort":
 		return reader.stringSetList(call)
-	case "flatten":
-		if len(call.Args) == 1 {
-			return reader.alternative(call.Args[0]).flattened()
-		}
-	case "values", "one":
-		if len(call.Args) == 1 {
-			input := reader.alternative(call.Args[0])
-			if name == "values" {
-				return input.objectValues()
-			}
-
-			return input.onlyElement()
-		}
 	case "lookup":
 		return reader.lookupAlternatives(call.Args)
 	case "coalescelist":
@@ -840,35 +809,23 @@ func sequenceIndex(key cty.Value) (int64, bool) {
 	return index, accuracy == big.Exact && index >= 0
 }
 
-// The Boolean can remain unknown after its public type and non-nullness
-// establish that it is a valid guard. A marked payload never selects an arm.
-func (results alternativeResults) boolean() (cty.Value, bool) {
-	value := results.value()
-	if !results.guaranteed {
-		return cty.DynamicVal, false
+// A predicate's value on success and proof that it will succeed are separate.
+// A nullable or fallible predicate can still constrain the successful rows.
+// A protected Boolean contributes only its public type and nullability.
+func (results alternativeResults) guard() (cty.Value, bool) {
+	condition, safe := results.operand(cty.Bool)
+	if condition == cty.NilVal || condition.IsNull() {
+		return cty.NilVal, false
 	}
 
-	if value.IsMarked() {
-		if value.Type() != cty.Bool {
-			return cty.DynamicVal, false
-		}
-
-		return opaqueValue(value), true
-	}
-
-	condition, err := convert.Convert(value, cty.Bool)
-	if err != nil || condition.IsNull() || !condition.IsKnown() && value.Type() != cty.Bool {
-		return cty.DynamicVal, false
-	}
-
-	return condition, true
+	return condition, results.guaranteed && safe && condition.Range().DefinitelyNotNull()
 }
 
 // HCL unifies the result types before selecting a branch. An opaque arm
 // cannot establish what coercion HCL would apply to its sibling.
 func (reader expressionReader) conditionalAlternatives(expr *hclsyntax.ConditionalExpr) alternativeResults {
-	condition, valid := reader.alternative(expr.Condition).boolean()
-	if !valid {
+	condition, guaranteed := reader.alternative(expr.Condition).guard()
+	if condition == cty.NilVal {
 		return singleResult(cty.DynamicVal, false)
 	}
 
@@ -882,7 +839,8 @@ func (reader expressionReader) conditionalAlternatives(expr *hclsyntax.Condition
 		}
 	}
 
-	results := alternativeResults{guaranteed: condition.Range().DefinitelyNotNull()}
+	results := alternativeResults{guaranteed: guaranteed}
+
 	for _, branch := range []bool{true, false} {
 		if condition.IsKnown() && condition.True() != branch {
 			continue
