@@ -29,3 +29,44 @@ output "ranked_rows" {
   type  = list(object({ id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false) }))
   value = local.rows
 }
+
+resource "contentful_content_type" "reversed" {
+  space_id        = "example"
+  environment_id  = "test"
+  content_type_id = "reversed"
+  name            = "Reversed"
+  description     = ""
+  display_field   = "second"
+  fields          = reverse(local.rows)
+}
+
+output "reversed_fields" {
+  value = [for f in contentful_content_type.reversed.fields : [f.id, tostring(f.disabled)]]
+}
+
+output "reversed_rows" {
+  type  = list(object({ id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false) }))
+  value = reverse(local.rows)
+}
+
+output "fixed_after_reverse" {
+  type  = object({ id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false) })
+  value = reverse(local.rows)[0]
+}
+
+locals {
+  invalid_required = { for e in local.entries : e.rank => merge(e.row, { note = [] }) if e.keep }
+  invalid_optional = { for e in local.entries : e.rank => merge(e.row, { flag = e.rank == "a" ? "invalid" : "true" }) if e.keep }
+}
+
+output "required_conversion" {
+  value = can(convert(reverse(values(local.invalid_required)), list(object({
+    id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false), note = string
+  }))))
+}
+
+output "optional_conversion" {
+  value = can(convert(reverse(values(local.invalid_optional)), list(object({
+    id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false), flag = bool
+  }))))
+}

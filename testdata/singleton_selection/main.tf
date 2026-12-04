@@ -82,3 +82,54 @@ output "numeric" {
 output "invalid_row" {
   value = try(convert({ (var.number) = merge(local.row, { disabled = [] }) }[var.number], object({ disabled = bool })).disabled, "caught")
 }
+
+variable "name" {
+  type     = string
+  nullable = false
+}
+
+locals { named = { (var.name) = { disbaled = true, note = var.name } } }
+
+output "sole" {
+  type  = object({ disabled = optional(bool, false), note = string })
+  value = one(values(local.named))
+}
+
+output "zeroth" {
+  type  = object({ disabled = optional(bool, false), note = string })
+  value = values(local.named)[0]
+}
+
+output "outside" {
+  value = try(convert(values(local.named)[1], object({ disabled = optional(bool, false) })).disabled, "caught")
+}
+
+output "incompatible" {
+  value = can(convert(one(values(local.named)), object({ note = list(string) })))
+}
+
+output "sole_with_private_value" {
+  sensitive = true
+  type      = object({ disabled = optional(bool, false), note = string })
+  value     = one(values({ (var.name) = { disbaled = true, note = var.private_key } }))
+}
+
+output "maybe_one" {
+  value = try(convert(one(values({ (var.maybe) = local.row })), object({ disabled = optional(bool, false) })).disabled, "caught")
+}
+
+locals {
+  payload = { disbaled = true, note = var.name }
+}
+
+output "maybe_index" {
+  value = try(convert(values({ (var.maybe) = local.payload })[0], object({ disabled = optional(bool, false), note = string })).disabled, "caught")
+}
+
+output "nonnull_index" {
+  value = can(convert(values({ (var.name) = local.payload })[0], object({ disabled = optional(bool, false), note = string })))
+}
+
+output "nonnull_one" {
+  value = can(convert(one(values({ (var.name) = local.payload })), object({ disabled = optional(bool, false), note = string })))
+}

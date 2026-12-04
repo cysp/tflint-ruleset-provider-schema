@@ -104,6 +104,28 @@ func singletonEntry(expr hcl.Expression) hcl.KeyValuePair {
 	return hcl.KeyValuePair{Key: key.Wrapped, Value: pairs[0].Value}
 }
 
+// A public primitive key need not have a known spelling to establish that
+// values() returns exactly one row whenever construction succeeds.
+func (reader expressionReader) singletonObject(expr hcl.Expression) alternativeResults {
+	entry := singletonEntry(expr)
+	if entry.Key != nil {
+		name, nonNull := reader.publicKeyInput(entry.Key, map[hcl.Expression]bool{})
+		if name != (symbolicKey{}) {
+			body := reader.alternative(entry.Value)
+			if len(body.values) == 0 {
+				return body
+			}
+
+			result := singleResult(cty.DynamicVal, nonNull && body.guaranteed)
+			result.objectRows = orderedRows{{body: body, required: true}}
+
+			return result
+		}
+	}
+
+	return singleResult(cty.DynamicVal, false)
+}
+
 // Check the recovered value's compatibility before presenting its keys.
 // An explicit conversion can be skipped if a nullable key makes its operand fail.
 func (reader expressionReader) conversionSource(source sourceExpr) sourceExpr {

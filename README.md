@@ -81,7 +81,10 @@ A singleton object indexed by the public input that supplied its key selects
 its sole row on every successful evaluation. The rules also recognize
 `lookup`, a singleton constructed with `zipmap([key], [row])`, and the same
 input normalized by `lower` on both sides, including through local aliases.
-For an unbound nullable key, a caught explicit conversion can skip the row.
+For a singleton object constructor with a public input key, `values` returns
+one row on every successful evaluation. Both `one(values(local.by_key))` and
+`values(local.by_key)[0]` can therefore identify the row before the key is
+bound. For an unbound nullable key, a caught explicit conversion can skip it.
 A later assignment or `merge` argument can replace an entire nested value.
 The same precedence applies when a list or tuple supplies the final arguments
 to `merge` through `...`.
@@ -92,6 +95,10 @@ iteration of a filtered tuple and a tuple passed to `concat` beside a list
 of unknown length. For `values({ for … })` with a partial filter, distinct
 public output keys establish the order. A required row after an optional row
 can be checked in the collection even when its index is unknown.
+`reverse` preserves these required rows and reverses their order. A fixed
+index can select a row only when every preceding position after reversal is
+also fixed. An explicit collection conversion needs compatible values for
+the optional rows as well.
 Lists of the same known type also preserve their elements.
 When `concat` could coerce the elements first, the rules need the resulting
 value. Correcting a discarded key can change the number of distinct elements

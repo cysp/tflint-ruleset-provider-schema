@@ -131,7 +131,7 @@ func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
 
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 	if results.sequence != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
-		return target.acceptsAlternative(cty.TupleVal(results.sequence.elements))
+		return target.acceptsAlternative(cty.TupleVal(results.sequence.possibleElements()))
 	}
 
 	for _, possible := range results.values {
@@ -179,7 +179,8 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 			return
 		}
 	} else {
-		if _, valid := target.convert(value); !valid {
+		value, ok = target.publicConversionInput(reader, source.expr, value)
+		if !ok {
 			return
 		}
 
@@ -187,6 +188,21 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, r
 	}
 
 	reader.checkType(source, target.typ, report)
+}
+
+// An unknown host value can pass a conversion that the selected row cannot.
+// Prefer public evidence for the recovered operand when it is available.
+func (target typeConstraint) publicConversionInput(reader expressionReader, expr hcl.Expression, value cty.Value) (cty.Value, bool) {
+	if !value.IsKnown() {
+		results := reader.reconstructAlternative(expr)
+		if known := results.value(); known.IsKnown() || results.sequence != nil {
+			return known, (!reader.explicit || results.guaranteed) && target.acceptsResults(results)
+		}
+	}
+
+	_, valid := target.convert(value)
+
+	return value, valid
 }
 
 // The constraint decoder has already narrowed defaults embedded in optional().

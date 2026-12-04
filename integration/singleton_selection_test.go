@@ -23,6 +23,11 @@ func testSingletonSelection(t *testing.T) {
 		{"singleton_selection/main.tf:65,32-41", message},
 		{"singleton_selection/main.tf:70,11-53", message},
 		{"singleton_selection/main.tf:79,40-49", message},
+		{"singleton_selection/main.tf:95,11-35", message},
+		{"singleton_selection/main.tf:100,11-30", message},
+		{"singleton_selection/main.tf:130,23-61", message},
+		{"singleton_selection/main.tf:134,23-66", message},
+		{"singleton_selection/main.tf:114,15-88", message},
 	}
 
 	for _, repaired := range []bool{false, true} {
@@ -38,6 +43,7 @@ func testSingletonSelection(t *testing.T) {
 		for _, key := range []string{"bold", "italic"} {
 			t.Run(key, func(t *testing.T) {
 				t.Setenv("TF_VAR_key", key)
+				t.Setenv("TF_VAR_name", key)
 				t.Setenv("TF_VAR_number", "12")
 				t.Cleanup(func() { write(t, filepath.Join(root, "binding.auto.tfvars"), nil) })
 
@@ -50,7 +56,9 @@ func testSingletonSelection(t *testing.T) {
 
 					caught = repaired
 					if !repaired {
-						withKey = append(withKey, finding{"singleton_selection/main.tf:37,39-48", message})
+						withKey = append(withKey, finding{"singleton_selection/main.tf:37,39-48", message},
+							finding{"singleton_selection/main.tf:118,23-63", message},
+							finding{"singleton_selection/main.tf:126,23-62", message})
 					}
 				} else {
 					write(t, filepath.Join(root, "binding.auto.tfvars"), []byte("maybe = null\n"))
@@ -64,6 +72,12 @@ func testSingletonSelection(t *testing.T) {
 					checkOutput(t, plan, output, map[string]any{"disabled": repaired})
 				}
 
+				for _, output := range []string{"sole", "zeroth"} {
+					checkOutput(t, plan, output, map[string]any{"disabled": repaired, "note": key})
+				}
+
+				checkOutput(t, plan, "outside", "caught")
+				checkOutput(t, plan, "incompatible", false)
 				checkOutput(t, plan, "numeric", true)
 
 				for _, failed := range []string{"different", "default_failed", "invalid_row"} {
@@ -72,6 +86,11 @@ func testSingletonSelection(t *testing.T) {
 
 				checkOutput(t, plan, "shadowed", []any{"caught"})
 				checkOutput(t, plan, "caught", caught)
+				checkOutput(t, plan, "maybe_one", caught)
+				checkOutput(t, plan, "maybe_index", caught)
+				checkOutput(t, plan, "nonnull_one", true)
+				checkOutput(t, plan, "nonnull_index", true)
+				checkOutput(t, plan, "sole_with_private_value", map[string]any{"disabled": repaired, "note": key})
 			})
 		}
 	}

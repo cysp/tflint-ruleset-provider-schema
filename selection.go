@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -115,20 +116,12 @@ func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) (alt
 type alternativeResults struct {
 	values     []cty.Value
 	guaranteed bool
-	sequence   *sequenceAlternatives
-	// Members of a filtered object whose exact key set is unknown, in key order.
-	filteredObject filteredRows
+	sequence   orderedRows
+	// Values in key order when the exact set of object keys is unknown.
+	objectRows orderedRows
 	// Only children that a single cty value cannot represent need this table.
 	// Object constructors use attribute names and tuples use decimal indexes.
 	children map[string]alternativeResults
-}
-
-// The element cover is sufficient for homogeneous list and set conversions.
-// Indexing needs a row at the same position in every possible result.
-type sequenceAlternatives struct {
-	elements []cty.Value
-	prefix   []alternativeResults
-	partial  bool
 }
 
 func singleResult(value cty.Value, guaranteed bool) alternativeResults {
@@ -179,13 +172,26 @@ func (reader expressionReader) alternativeValue(expr hcl.Expression) cty.Value {
 
 func (reader expressionReader) alternative(expr hcl.Expression) alternativeResults {
 	marked, unavailable := reader.inputProtection(expr)
-	if !marked && !unavailable && !reader.protectedLookup(expr) {
-		if value, ok := reader.value(expr); ok && value.Type() != cty.DynamicPseudoType {
-			return singleResult(value, value.IsWhollyKnown())
-		}
+	if marked || unavailable || reader.protectedLookup(expr) {
+		return reader.reconstructAlternative(expr)
 	}
 
-	return reader.reconstructAlternative(expr)
+	value, ok := reader.value(expr)
+	if !ok || value.Type() == cty.DynamicPseudoType {
+		return reader.reconstructAlternative(expr)
+	}
+
+	if value.IsWhollyKnown() {
+		return singleResult(value, true)
+	}
+	// A partially known value alone cannot prove that every eager operand
+	// succeeds. Its construction can still establish success and positions.
+	result := reader.reconstructAlternative(expr)
+	if result.guaranteed || result.sequence != nil || result.objectRows != nil {
+		return result
+	}
+
+	return singleResult(value, false)
 }
 
 func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alternativeResults {
@@ -230,7 +236,7 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 
 	pairs, diags := hcl.ExprMap(expr)
 	if !diags.HasErrors() {
-		return reader.objectAlternatives(pairs)
+		return reader.objectAlternatives(expr, pairs)
 	}
 
 	list, diags := hcl.ExprList(expr)
@@ -259,12 +265,16 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	return singleResult(cty.DynamicVal, false)
 }
 
-func (reader expressionReader) objectAlternatives(pairs []hcl.KeyValuePair) alternativeResults {
+func (reader expressionReader) objectAlternatives(expr hcl.Expression, pairs []hcl.KeyValuePair) alternativeResults {
 	members := make(map[string]cty.Value, len(pairs))
 	result := alternativeResults{guaranteed: true}
 
 	for _, pair := range pairs {
 		name, ok := reader.objectKey(pair.Key)
+		if !ok && len(pairs) == 1 {
+			return reader.singletonObject(expr)
+		}
+
 		if !ok {
 			return singleResult(cty.DynamicVal, false)
 		}
@@ -285,7 +295,7 @@ func (reader expressionReader) objectAlternatives(pairs []hcl.KeyValuePair) alte
 func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
 	results.guaranteed = results.guaranteed && child.guaranteed
 
-	if len(child.values) > 1 || child.sequence != nil || child.filteredObject != nil || len(child.children) > 0 {
+	if len(child.values) > 1 || child.sequence != nil || child.objectRows != nil || len(child.children) > 0 {
 		if results.children == nil {
 			results.children = map[string]alternativeResults{}
 		}
@@ -324,6 +334,22 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	case "merge":
 		return reader.collectionCall(call, stdlib.MergeFunc)
 	case "reverse":
+		if !call.ExpandFinal && len(call.Args) == 1 {
+			input := reader.alternative(call.Args[0])
+			if len(input.values) == 0 {
+				return input
+			}
+
+			if input.sequence != nil {
+				input.sequence = slices.Clone(input.sequence)
+				slices.Reverse(input.sequence)
+
+				return input
+			}
+
+			return applyCollection(stdlib.ReverseListFunc, []cty.Value{input.value()}, input.guaranteed)
+		}
+
 		return reader.collectionCall(call, stdlib.ReverseListFunc)
 	}
 
@@ -332,15 +358,14 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
-	case "values":
+	case "values", "one":
 		if len(call.Args) == 1 {
 			input := reader.alternative(call.Args[0])
-			if input.filteredObject != nil {
-				result := singleResult(cty.DynamicVal, input.guaranteed)
-				result.sequence = input.filteredObject.sequence()
-
-				return result
+			if name == "values" {
+				return input.objectValues()
 			}
+
+			return input.onlyElement()
 		}
 	case "lookup":
 		return reader.lookupAlternatives(call.Args)
@@ -438,6 +463,10 @@ func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, 
 		}
 	}
 
+	return applyCollection(operation, args, guaranteed)
+}
+
+func applyCollection(operation function.Function, args []cty.Value, guaranteed bool) alternativeResults {
 	for _, arg := range args {
 		guaranteed = guaranteed && arg.IsKnown() && !arg.IsMarked()
 	}
@@ -564,8 +593,8 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 
 func (results alternativeResults) selectedChild(step hcl.Traverser) (alternativeResults, bool) {
 	if index, ok := step.(hcl.TraverseIndex); ok && results.sequence != nil {
-		if i, public := sequenceIndex(index.Key); public && i < int64(len(results.sequence.prefix)) {
-			return results.sequence.prefix[i], true
+		if i, public := sequenceIndex(index.Key); public {
+			return results.sequence.at(i)
 		}
 
 		return alternativeResults{}, false
