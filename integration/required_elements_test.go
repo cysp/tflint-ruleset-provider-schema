@@ -39,12 +39,16 @@ func testRequiredElements(t *testing.T) {
 
 				var providerWant, declaredWant []finding
 				if !corrected {
-					providerWant = []finding{{"required_elements/main.tf:54,12-56,24", message}}
+					providerWant = []finding{
+						{"required_elements/main.tf:54,12-56,24", message},
+						{"required_elements/object_values.tf:17,21-31", message},
+					}
 					declaredWant = []finding{
 						{"required_elements/main.tf:25,11-49", message},
 						{"required_elements/main.tf:30,11-49", message},
 						{"required_elements/main.tf:39,7-16", message},
 						{"required_elements/main.tf:70,11-108", message},
+						{"required_elements/object_values.tf:30,11-21", message},
 					}
 
 					if pick == "false" {
@@ -76,6 +80,14 @@ func testRequiredElements(t *testing.T) {
 func checkElementPlan(t *testing.T, plan tfjson.Plan, corrected, pick bool) {
 	t.Helper()
 	checkOutput(t, plan, "second", corrected)
+	checkOutput(t, plan, "ranked_flag", corrected)
+
+	order := []any{"second"}
+	if pick {
+		order = []any{"first", "second"}
+	}
+
+	checkOutput(t, plan, "field_order", order)
 	checkOutput(t, plan, "shifted_index", map[string]any{"disabled": corrected && !pick})
 
 	one := []any{map[string]any{"disabled": false}}

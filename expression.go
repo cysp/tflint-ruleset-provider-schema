@@ -56,7 +56,10 @@ func (reader expressionReader) objectKey(expr hcl.Expression) (string, bool) {
 
 	// User-supplied key names can be marked sensitive or ephemeral even when
 	// the associated value is public.
-	result := reader.alternative(expr)
+	return reader.alternative(expr).keyName()
+}
+
+func (result alternativeResults) keyName() (string, bool) {
 	val := result.value()
 
 	if !result.guaranteed || val.IsMarked() || !val.IsKnown() || val.IsNull() {

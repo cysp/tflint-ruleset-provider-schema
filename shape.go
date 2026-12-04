@@ -205,16 +205,7 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 	}
 
 	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
-		switch strings.TrimPrefix(call.Name, "core::") {
-		case "concat":
-			return reader.concat(call)
-		case "merge":
-			return reader.merge(call)
-		case "try":
-			if !call.ExpandFinal && reader.protectedLookup(call) {
-				return reader.protectedTry(call)
-			}
-		}
+		return reader.authoredCall(call)
 	}
 
 	// Terraform merge ignores null arguments.
@@ -245,6 +236,25 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 		}
 	case *hclsyntax.ConditionalExpr:
 		return reader.conditional(node)
+	}
+
+	return shape{}
+}
+
+func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) shape {
+	switch strings.TrimPrefix(call.Name, "core::") {
+	case "values":
+		if !call.ExpandFinal && len(call.Args) == 1 {
+			return reader.alternative(call.Args[0]).filteredObject.shape(call.Range())
+		}
+	case "concat":
+		return reader.concat(call)
+	case "merge":
+		return reader.merge(call)
+	case "try":
+		if !call.ExpandFinal && reader.protectedLookup(call) {
+			return reader.protectedTry(call)
+		}
 	}
 
 	return shape{}

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
@@ -186,15 +189,60 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 	return singleResult(value, guaranteed)
 }
 
+// Rows are in tuple order or, for values(object), in output key order.
+// Keep the predicate's evidence separate from the possible body values.
+type filteredRow struct {
+	body     alternativeResults
+	required bool
+}
+
+type filteredRows []filteredRow
+
+func (rows filteredRows) sequence() *sequenceAlternatives {
+	sequence := &sequenceAlternatives{}
+	for _, row := range rows {
+		sequence.elements = append(sequence.elements, row.body.values...)
+
+		sequence.partial = sequence.partial || !row.required
+		if !sequence.partial {
+			sequence.prefix = append(sequence.prefix, row.body)
+		}
+	}
+
+	return sequence
+}
+
+func (rows filteredRows) shape(span hcl.Range) shape {
+	if rows == nil {
+		return shape{}
+	}
+
+	result := shape{elements: []sourceExpr{}, restricted: true}
+
+	for _, row := range rows {
+		if !row.required {
+			result.partialElements = true
+
+			continue
+		}
+
+		appendElement(&result, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(row.body.value(), span)}})
+	}
+
+	return result
+}
+
 // A protected predicate may omit a row. Check its body whenever the
 // predicate can be true, without choosing a length or an index.
 func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults) alternativeResults {
 	result := singleResult(cty.DynamicVal, false)
-	if loop.KeyExpr != nil || loop.CondExpr == nil || !knownCollection(input.value()) {
+	if loop.Group || loop.CondExpr == nil || !knownCollection(input.value()) {
 		return result
 	}
 
-	sequence := &sequenceAlternatives{}
+	var rows filteredRows
+
+	members := map[string]filteredRow{}
 	guaranteed := input.guaranteed
 
 	for key, value := range input.value().Elements() {
@@ -214,17 +262,35 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 			return alternativeResults{}
 		}
 
+		row := filteredRow{body, keep.IsKnown()}
 		guaranteed = guaranteed && keep.Range().DefinitelyNotNull() && body.guaranteed
-		sequence.elements = append(sequence.elements, body.values...)
 
-		sequence.partial = sequence.partial || !keep.IsKnown()
-		if !sequence.partial {
-			sequence.prefix = append(sequence.prefix, body)
+		if loop.KeyExpr == nil {
+			rows = append(rows, row)
+
+			continue
 		}
+
+		// Even an optional iteration can invalidate the entire object with
+		// a null or duplicate key. Unknown and protected names cannot order it.
+		name, known := operand(loop.KeyExpr, vars).keyName()
+		if _, duplicate := members[name]; !known || duplicate {
+			return result
+		}
+
+		members[name] = row
 	}
 
-	result.sequence = sequence
 	result.guaranteed = guaranteed
+	if loop.KeyExpr == nil {
+		result.sequence = rows.sequence()
+	} else {
+		for _, name := range slices.Sorted(maps.Keys(members)) {
+			rows = append(rows, members[name])
+		}
+
+		result.filteredObject = rows
+	}
 
 	return result
 }
