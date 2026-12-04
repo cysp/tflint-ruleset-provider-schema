@@ -44,7 +44,7 @@ func (reader expressionReader) dependsOnRecovery(expr hcl.Expression, seen map[s
 	if !folded {
 		for _, ref := range expr.Variables() {
 			name, local := reader.localAttribute(ref)
-			if local != nil && !seen[name] && reader.localRecovery(local, seen) && !reader.fixedRecoveryChild(ref) {
+			if local != nil && !seen[name] && reader.localRecovery(name, local, seen) && !reader.fixedRecoveryChild(ref) {
 				folded = true
 
 				break
@@ -132,25 +132,25 @@ type localRecovery struct {
 
 // Local definitions have module scope even when a resource instance or
 // comprehension uses them. Cache only that scope.
-func (reader expressionReader) localRecovery(local *hcl.Attribute, seen map[string]bool) bool {
+func (reader expressionReader) localRecovery(name string, local *hcl.Attribute, seen map[string]bool) bool {
 	if reader.module == nil || reader.module.foldedLocals == nil {
-		seen[local.Name] = true
-		defer delete(seen, local.Name)
+		seen[name] = true
+		defer delete(seen, name)
 
 		return reader.inModule().dependsOnRecovery(local.Expr, seen)
 	}
 
 	cached := reader.module.foldedLocals
-	if local, ok := cached[local.Name]; ok {
+	if local, ok := cached[name]; ok {
 		return local.folded
 	}
 
 	scope := reader.module.reader()
 	scope.checkingHost = true
-	cached[local.Name] = localRecovery{folded: true} // cyclic module input cannot certify a host value
-	cached[local.Name] = localRecovery{folded: scope.dependsOnRecovery(local.Expr, map[string]bool{})}
+	cached[name] = localRecovery{folded: true} // cyclic module input cannot certify a host value
+	cached[name] = localRecovery{folded: scope.dependsOnRecovery(local.Expr, map[string]bool{})}
 
-	return cached[local.Name].folded
+	return cached[name].folded
 }
 
 // Independent recoveries can grow exponentially. Beyond the bound, the
