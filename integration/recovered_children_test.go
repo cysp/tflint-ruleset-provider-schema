@@ -79,6 +79,10 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 		{file + "179,39-48", hint},
 	}
 
+	if binding != "" {
+		independent = append(independent, finding{file + "207,15-87", hint}, finding{file + "209,62-70", hint})
+	}
+
 	provider := []finding{{file + "135,11-40", hint}}
 	if binding == "" || binding == "null" {
 		return independent, provider
@@ -105,6 +109,7 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 			{file + "159,47-55", hint},
 			{file + "185,77-86", hint},
 			{file + "190,52-106", hint},
+			{file + "210,107-115", hint},
 		}), slices.Concat(provider, []finding{
 			{file + "33,21-44", hint},
 			{file + "133,5-31", hint},
@@ -126,6 +131,25 @@ func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaire
 		}
 	}
 	chosen := row(binding)
+
+	token := "ß"
+	if binding == "null" {
+		token = "é"
+	}
+
+	healthy := map[string]any{"id": "ok", "disabled": true}
+
+	mixed := map[string]any{"id": "bad", "disabled": repaired}
+	if binding == "null" {
+		mixed = healthy
+	}
+
+	checkOutput(t, plan, "unavailable_calls", map[string]any{
+		"invalid": healthy, "masked": healthy, "can": healthy, "ascii": healthy, "erased": healthy,
+		"mixed":  mixed,
+		"usable": map[string]any{"id": "bad", "disabled": repaired},
+		"valid":  map[string]any{"id": token, "disabled": repaired},
+	})
 	checkOutput(t, plan, "length_guard", map[string]any{"disabled": repaired && binding != "null"})
 	checkOutput(t, plan, "can_guard", map[string]any{"disabled": repaired && binding != "null"})
 	checkOutput(t, plan, "bounded_length", map[string]any{"disabled": repaired})

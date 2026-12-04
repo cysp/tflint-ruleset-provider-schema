@@ -102,10 +102,15 @@ func (trial *booleanProjection) evaluate(reader expressionReader, expr hcl.Expre
 	}
 
 	supported := true
+	functions := map[string]function.Function{}
 	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
 		if call, ok := child.(*hclsyntax.FunctionCallExpr); ok {
-			_, known := projectionFunctions[call.Name]
-			supported = supported && known
+			operation, known := projectionFunctions[call.Name]
+			if !known {
+				supported = false
+			} else if _, seen := functions[call.Name]; !seen {
+				functions[call.Name] = concreteFunction(operation, &supported)
+			}
 		}
 
 		return nil
@@ -120,14 +125,36 @@ func (trial *booleanProjection) evaluate(reader expressionReader, expr hcl.Expre
 		return cty.NilVal, false
 	}
 
-	ctx.Functions = projectionFunctions
+	ctx.Functions = functions
 
 	value, diags := expr.Value(ctx)
+
+	if !supported {
+		return cty.NilVal, false
+	}
+
 	if diags.HasErrors() {
 		return cty.NilVal, true
 	}
 
 	return value, true
+}
+
+// A trial has concrete inputs. An unknown result from a local function is
+// missing evidence, even when a surrounding call can hide the value or catch
+// an error. Preserve that distinction through HCL's lazy evaluation.
+func concreteFunction(operation function.Function, supported *bool) function.Function {
+	return function.New(&function.Spec{
+		Params: operation.Params(), VarParam: operation.VarParam(), Type: operation.ReturnTypeForValues,
+		Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
+			value, err := operation.Call(args)
+			if err == nil && !value.IsWhollyKnown() {
+				*supported = false
+			}
+
+			return value, err //nolint:wrapcheck // Preserve cty argument errors for HCL's call diagnostics.
+		},
+	})
 }
 
 func (trial *booleanProjection) reference(reader expressionReader, expr hcl.Expression) (cty.Value, bool) {

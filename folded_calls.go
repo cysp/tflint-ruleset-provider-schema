@@ -219,6 +219,9 @@ func (reader expressionReader) replayFunction(call *hclsyntax.FunctionCallExpr, 
 			continue
 		}
 
+		// A local function can withhold a nonportable result without a
+		// diagnostic. Its unknown value cannot certify that the call succeeds.
+		result.guaranteed = result.guaranteed && value.IsWhollyKnown()
 		// cty can select a public child even when another child is unknown.
 		// A partial operand cannot certify that every concrete invocation succeeds.
 		for _, arg := range args {
