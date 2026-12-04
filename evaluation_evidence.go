@@ -121,6 +121,11 @@ func traversePublic(value cty.Value, steps hcl.Traversal) (cty.Value, evaluation
 }
 
 func (reader expressionReader) nativeEvaluation(expr hcl.Expression, hostBound bool) evaluationEvidence {
+	// Marking a value succeeds exactly when its operand evaluates.
+	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok && strings.TrimPrefix(call.Name, "core::") == "sensitive" && len(call.Args) == 1 && !call.ExpandFinal {
+		return reader.evaluationEvidence(call.Args[0])
+	}
+
 	if !hostBound {
 		switch part := expr.(type) {
 		case *hclsyntax.ScopeTraversalExpr:

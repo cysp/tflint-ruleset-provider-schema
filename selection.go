@@ -269,6 +269,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 		if len(call.Args) == 1 {
 			// Marking a successful argument cannot fail. Its contents stay opaque.
 			arg := reader.alternative(call.Args[0])
+			if len(arg.values) == 0 {
+				return arg
+			}
+
 			opaque := cty.UnknownVal(arg.value().Type()).Mark(marks.Sensitive)
 
 			return singleResult(opaque, arg.guaranteed)
