@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"maps"
+	"strings"
+	"unicode"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/zclconf/go-cty/cty"
@@ -25,10 +28,53 @@ func newIteratorFunctions() map[string]function.Function {
 		Impl:     lookupIteratorValue,
 	})
 
-	return map[string]function.Function{
-		"lower": stdlib.LowerFunc, "core::lower": stdlib.LowerFunc,
-		"lookup": lookup, "core::lookup": lookup,
+	// Terraform uses these go-cty implementations. Case mapping and
+	// grapheme widths can differ between the host and plugin Unicode tables.
+	functions := map[string]function.Function{
+		"chomp":      stdlib.ChompFunc,
+		"format":     portableStringFunction(stdlib.FormatFunc),
+		"indent":     stdlib.IndentFunc,
+		"join":       stdlib.JoinFunc,
+		"lookup":     lookup,
+		"lower":      portableStringFunction(stdlib.LowerFunc),
+		"split":      stdlib.SplitFunc,
+		"strrev":     portableStringFunction(stdlib.ReverseFunc),
+		"substr":     portableStringFunction(stdlib.SubstrFunc),
+		"title":      portableStringFunction(stdlib.TitleFunc),
+		"trim":       stdlib.TrimFunc,
+		"trimprefix": stdlib.TrimPrefixFunc,
+		"trimspace":  stdlib.TrimSpaceFunc,
+		"trimsuffix": stdlib.TrimSuffixFunc,
+		"upper":      portableStringFunction(stdlib.UpperFunc),
 	}
+
+	scoped := maps.Clone(functions)
+	for name, function := range functions {
+		scoped["core::"+name] = function
+	}
+
+	return scoped
+}
+
+// Restrict local evaluation to scalar operands whose rendering, case and
+// grapheme boundaries agree across the supported Terraform binaries.
+func portableStringFunction(operation function.Function) function.Function {
+	return function.New(&function.Spec{
+		Params: operation.Params(), VarParam: operation.VarParam(), Type: function.StaticReturnType(cty.String),
+		Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
+			for _, arg := range args {
+				if !arg.Type().IsPrimitiveType() || !arg.IsKnown() {
+					return cty.UnknownVal(cty.String), nil
+				}
+
+				if arg.Type() == cty.String && !arg.IsNull() && strings.IndexFunc(arg.AsString(), func(char rune) bool { return char > unicode.MaxASCII }) >= 0 {
+					return cty.UnknownVal(cty.String), nil
+				}
+			}
+
+			return operation.Call(args)
+		},
+	})
 }
 
 const lookupWithDefault = 3
