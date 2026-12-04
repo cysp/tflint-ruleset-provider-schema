@@ -34,7 +34,7 @@ source, follow the [local build instructions](DEVELOPMENT.md#try-a-local-build).
 plugin "provider-schema" {
   enabled   = true
   source    = "github.com/cysp/tflint-ruleset-provider-schema"
-  version   = "0.1.2"
+  version   = "0.1.3" # x-release-please-version
   signature = "attestation"
 }
 ```
