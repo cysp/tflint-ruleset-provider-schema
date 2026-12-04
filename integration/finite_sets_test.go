@@ -63,6 +63,8 @@ func finiteSetFindings(pick string) ([]finding, []finding) {
 	)
 
 	spans := []string{
+		"197,56-65", "198,57-66", // nested reductions
+		"189,84-93", "190,83-92", "173,73-82", "176,39-48", "133,75-84", "134,66-75", "137,79-88", "138,74-83", // guaranteed public predicates
 		"38,11-25", "42,11-23", "46,11-24", // expanded, converted and positional operands
 		"50,11-24", "54,11-23", // membership and length
 		"60,51-60", "63,42-51", "101,43-52", "102,43-52", "103,55-64", "122,97-106", // public bounds
@@ -79,9 +81,9 @@ func finiteSetFindings(pick string) ([]finding, []finding) {
 
 	switch pick {
 	case "false":
-		spans = append(spans, "64,43-52", "76,33-42", "108,102-116")
+		spans = append(spans, "199,87-96", "64,43-52", "76,33-42", "108,102-116", "174,77-86", "175,97-106", "183,77-86", "136,61-70", "150,11-107")
 	case "true":
-		spans = append(spans, "61,45-54", "62,42-51", "127,81-95")
+		spans = append(spans, "61,45-54", "62,42-51", "127,81-95", "135,61-70")
 	}
 
 	outputs := make([]finding, 0, len(spans))
@@ -89,7 +91,7 @@ func finiteSetFindings(pick string) ([]finding, []finding) {
 		outputs = append(outputs, finding{file + span, hint})
 	}
 
-	return []finding{{file + managed, hint}}, outputs
+	return []finding{{file + managed, hint}, {file + "160,67-70", hint}}, outputs
 }
 
 func checkFiniteSetPlan(t *testing.T, plan tfjson.Plan, pick, repaired bool) {
@@ -127,4 +129,12 @@ func checkFiniteSetPlan(t *testing.T, plan tfjson.Plan, pick, repaired bool) {
 	checkOutput(t, plan, "nullable_operand", !pick)
 	checkOutput(t, plan, "optional_arity", pick)
 	checkOutput(t, plan, "managed", flags)
+	checkOutput(t, plan, "quantified", map[string]any{"required": bad, "excluded": bad, "optional": optional, "possible": first, "none": bad, "negative": bad})
+	checkOutput(t, plan, "quantified_private", optional)
+	checkOutput(t, plan, "caught_bool", first)
+	checkOutput(t, plan, "position_guards", map[string]any{"key": bad, "index": first, "inner": first, "alias": bad})
+	checkOutput(t, plan, "decisive_mark", bad)
+	checkOutput(t, plan, "composed_reductions", map[string]any{"joined": bad, "nested": bad, "first": first})
+	checkOutput(t, plan, "null_members", map[string]any{"any": bad, "all": bad})
+	checkOutput(t, plan, "quantified_managed", []any{[]any{"m", strconv.FormatBool(repaired)}})
 }

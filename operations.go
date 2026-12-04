@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
@@ -172,4 +174,58 @@ func (reader expressionReader) substringResult(args []hclsyntax.Expression) alte
 	}
 
 	return singleResult(cty.UnknownVal(cty.String).RefineNotNull(), guaranteed)
+}
+
+// A mandatory decisive element fixes the reduction. In its absence, the
+// identity holds only when every possible element contributes the identity.
+// Terraform first converts the entire argument to list(bool), including
+// members that cannot affect the reduction, and treats null elements as false.
+func (reader expressionReader) booleanReduction(call *hclsyntax.FunctionCallExpr, anyTrue bool) alternativeResults {
+	unknown := singleResult(cty.UnknownVal(cty.Bool).RefineNotNull(), false)
+	if len(call.Args) != 1 {
+		return unknown
+	}
+
+	arg := call.Args[0]
+	if marked, unavailable := reader.inputProtection(arg); marked || unavailable || reader.protectedLocalLookup(arg, map[string]bool{}, false) {
+		return unknown
+	}
+
+	input := reader.alternative(arg)
+	// Reduction only consumes membership. Nested selections have already been
+	// evaluated under their own ordering requirements by alternative.
+	rows := input.sequenceRows()
+	if value := input.value(); rows == nil && knownCollection(value) && (value.Type().IsTupleType() || value.Type().IsListType()) {
+		rows = orderedRows{}.appendInput(input)
+	}
+
+	if rows == nil {
+		return unknown
+	}
+
+	decisive, possible := false, false
+
+	for _, row := range rows {
+		value, safe := row.body.operand(cty.Bool)
+		if !safe || slices.ContainsFunc(row.body.values, cty.Value.ContainsMarked) {
+			return unknown
+		}
+
+		if !value.IsKnown() {
+			possible = true
+
+			continue
+		}
+
+		if (!value.IsNull() && value.True()) == anyTrue {
+			possible = true
+			decisive = decisive || row.required
+		}
+	}
+
+	if decisive || !possible {
+		return singleResult(cty.BoolVal(decisive == anyTrue), input.guaranteed)
+	}
+
+	return singleResult(unknown.value(), input.guaranteed)
 }

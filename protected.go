@@ -53,9 +53,9 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 			iteratorRefs.add(part)
 		case *hclsyntax.ForExpr:
 			// An unresolved set element can move when its value becomes known.
-			protected = control.iteratesPartialSet(part.CollExpr)
+			protected = includeOrder && control.iteratesPartialSet(part.CollExpr)
 		case *hclsyntax.SplatExpr:
-			protected = control.iteratesPartialSet(part.Source)
+			protected = includeOrder && control.iteratesPartialSet(part.Source)
 		case *hclsyntax.IndexExpr:
 			key, known := control.value(part.Key)
 			unboundControl = unboundControl || !known

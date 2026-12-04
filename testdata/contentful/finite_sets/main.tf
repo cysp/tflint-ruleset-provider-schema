@@ -126,3 +126,76 @@ output "other_operations" {
 output "optional_arity" {
   value = can(convert([for k in setunion((var.pick ? [toset(["m"])] : [])...) : local.table[k]], list(object({ id = string, disabled = optional(bool, false) }))))
 }
+
+output "quantified" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    required = anytrue([for id in sort(tolist(local.ids)) : id == "m"]) ? local.bad : local.good
+    excluded = alltrue([for id in local.ids : id != "absent"]) ? local.bad : local.good
+    optional = anytrue([for id in local.ids : id == "z"]) ? local.bad : local.good
+    possible = alltrue([for id in local.ids : id != "z"]) ? local.bad : local.good
+    none     = anytrue([for id in local.ids : id == "absent"]) ? local.good : local.bad
+    negative = alltrue([for id in local.ids : id != "m"]) ? local.good : local.bad
+  }
+}
+
+output "quantified_private" {
+  sensitive = true
+  type      = object({ id = string, disabled = optional(bool, false) })
+  value     = anytrue([for id in local.ids : id == sensitive(var.pick ? "m" : "absent")]) ? local.bad : local.good
+}
+
+output "caught_bool" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = try(anytrue(concat(["true"], var.pick ? ["invalid"] : [])) ? local.bad : local.good, local.good)
+}
+
+resource "contentful_content_type" "quantified" {
+  space_id        = "example"
+  environment_id  = "test"
+  content_type_id = "quantified"
+  name            = "Quantified"
+  description     = ""
+  display_field   = "m"
+  fields          = [for row in [merge(local.field, local.bad)] : row if alltrue([for id in sort(tolist(local.ids)) : id != "absent"])]
+}
+
+output "quantified_managed" { value = [for f in contentful_content_type.quantified.fields : [f.id, tostring(f.disabled)]] }
+
+locals {
+  positions = sort(tolist(setunion(["m"], var.pick ? ["a"] : [])))
+  selected  = [for id in local.ids : id == "m"]
+}
+
+output "position_guards" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    key   = anytrue([for k, id in local.ids : k == "m" && id == "m"]) ? local.bad : local.good
+    index = anytrue([for i, id in local.positions : i == 0 && id == "m"]) ? local.bad : local.good
+    inner = anytrue([for id in local.ids : [for inner in local.positions : inner][0] == "m"]) ? local.bad : local.good
+    alias = anytrue(local.selected) ? local.bad : local.good
+  }
+}
+
+output "decisive_mark" {
+  sensitive = true
+  type      = object({ id = string, disabled = optional(bool, false) })
+  value     = anytrue(concat([true], var.pick ? [sensitive(false)] : [])) ? local.bad : local.good
+}
+
+output "null_members" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    any = anytrue([for id in local.ids : id == "m" ? null : false]) ? local.good : local.bad
+    all = alltrue([for id in local.ids : id == "m" ? null : true]) ? local.good : local.bad
+  }
+}
+
+output "composed_reductions" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    joined = anytrue(concat([null], local.selected)) ? local.bad : local.good
+    nested = alltrue([anytrue(local.selected), true]) ? local.bad : local.good
+    first  = alltrue([anytrue([[for id in local.positions : id == "m"][0]]), true]) ? local.bad : local.good
+  }
+}

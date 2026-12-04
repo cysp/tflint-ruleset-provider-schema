@@ -115,8 +115,10 @@ same evidence as positional arguments. An empty numeric set can unify with a
 string operand, including when its type comes from `convert([], set(number))`.
 A comprehension can use those members to select object rows. `contains` can
 decide a public string is required or absent. The required and possible counts
-bound `length`, so a comparison can select a branch when that whole interval
-gives the same answer.
+bound `length`, so a comparison can select a branch when the whole interval
+gives the same answer. `anytrue` and `alltrue` can use a required Boolean
+or agreement among every possible row to establish a public result. Each
+possible element must also convert to Boolean.
 `sort(tolist(...))` also establishes the string order. An optional earlier
 member can still move the row at a fixed index. When a member is protected,
 unresolved, null or requires element coercion, these bounds are unavailable.
