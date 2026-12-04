@@ -226,9 +226,16 @@ call when a public left operand already decides the result, as in
 `false && ...` or `true || ...`. It checks conversions in the guard itself.
 An unknown or protected guard leaves the right operand eligible for a finding.
 
-In a native comprehension, the rule can evaluate `lower` and `lookup` with
-the current iterator binding. For example, an explicit conversion can check
-`local.flags[lower(key)]` for each surviving key.
+In a native comprehension, the rule can evaluate `lookup` and string
+operations with the current iterator binding. For example, it can check
+`local.flags[lower(key)]` or an object key built with `trimspace(key)` or
+`format("%sled", key)` for each surviving iteration. It also handles `chomp`,
+`indent`, `join`, `split`, `trim`, `trimprefix` and `trimsuffix`.
+Local evaluation of `format`, `lower`, `upper`, `title`, `substr` and `strrev`
+requires known scalar arguments with ASCII text. Terraform and the plugin can
+use different Unicode tables for case mapping and grapheme boundaries.
+Other calls, including `replace`, regular expressions and `formatlist`,
+depend on what TFLint can evaluate in the enclosing expression.
 
 In a Terraform JSON string, TFLint 0.66 can evaluate the whole expression.
 For an embedded `convert(var.options, ...)`, the plugin may have no separate
