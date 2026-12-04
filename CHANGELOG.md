@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.1.4](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.3...v0.1.4) (2026-12-04)
+
+
+### Bug fixes
+
+* check guaranteed collection elements across unknown lengths ([3b51dd8](https://github.com/cysp/tflint-ruleset-provider-schema/commit/3b51dd878fb304b960ad5e1e0e2dd2a979e24ef6))
+* check guaranteed rows across protected collection lengths ([2f1cf2f](https://github.com/cysp/tflint-ruleset-provider-schema/commit/2f1cf2f4b759a9c1524e035fcb88bfb7cb66e049))
+* check reachable results of protected try expressions ([c5bd156](https://github.com/cysp/tflint-ruleset-provider-schema/commit/c5bd1569b307fb596e231dcb1c551a1be771df02))
+* distinguish public traversal errors from unavailable inputs ([2ff91cf](https://github.com/cysp/tflint-ruleset-provider-schema/commit/2ff91cf66ee48a0dbf812a1d030ff45c17cf78fc))
+* follow fixed prefix indexes across protected sequence lengths ([3286c40](https://github.com/cysp/tflint-ruleset-provider-schema/commit/3286c4042b000c1da62be218cafc777fb9d09916))
+* follow public conditionals and reversed sequences in try ([0b97f88](https://github.com/cysp/tflint-ruleset-provider-schema/commit/0b97f8808904e7c25a9c9471dc620be905d139ba))
+* honor public Boolean guards for inline conversions ([d5bab60](https://github.com/cysp/tflint-ruleset-provider-schema/commit/d5bab6045e4aeb3e205b6b43727ac523a11566ef))
+* preserve public membership evidence for computed lookups ([a6eed07](https://github.com/cysp/tflint-ruleset-provider-schema/commit/a6eed070ea5fa668127bb722c3cfe1567f7ed77b))
+* propagate public evaluation failures through sensitive ([34ba430](https://github.com/cysp/tflint-ruleset-provider-schema/commit/34ba43096e3100b7567824d537794d5f32febda4))
+* recover public membership from constructed collections ([1c16f1b](https://github.com/cysp/tflint-ruleset-provider-schema/commit/1c16f1be14973a0765b898e570182d9769c7af96))
+* use public row values to validate fixed-index conversions ([12760db](https://github.com/cysp/tflint-ruleset-provider-schema/commit/12760db88a3ce557214722464de068bb88972de0))
+
+
+### Documentation
+
+* keep the installation pin current with Release Please ([b83da1a](https://github.com/cysp/tflint-ruleset-provider-schema/commit/b83da1a1d468b547ebefab76d807b8ff77108a6f))
+
+
+### Build
+
+* **deps:** bump github.com/zclconf/go-cty from 1.19.0 to 1.20.0 ([ae3a2eb](https://github.com/cysp/tflint-ruleset-provider-schema/commit/ae3a2ebc9f596f29c40a0672ac74e173bb4c7134))
+
+
+### Continuous integration
+
+* put the pinned GoReleaser binary on PATH ([c5ab970](https://github.com/cysp/tflint-ruleset-provider-schema/commit/c5ab970029e4cff9f4a3042f286fdf4c28e871eb))
+* reuse cross-compiled packages and fold tidiness into unit tests ([cef8406](https://github.com/cysp/tflint-ruleset-provider-schema/commit/cef840674e5745dc99ba9c144891b882dd298028))
+
+
+### Tests
+
+* verify managed fields across protected collection lengths ([d689ea4](https://github.com/cysp/tflint-ruleset-provider-schema/commit/d689ea4a21131cd935df6da234eaf5480813f7d4))
+
 ## [0.1.3](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.2...v0.1.3) (2026-12-03)
 
 
