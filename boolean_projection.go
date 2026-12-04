@@ -30,6 +30,11 @@ func (reader expressionReader) booleanProjections(loop *hclsyntax.ForExpr) (alte
 // failures, and repeated reads of a module variable see the same value.
 func (reader expressionReader) booleanOutcomes(expr hcl.Expression) (alternativeResults, bool) {
 	trial := booleanProjection{}
+
+	return trial.outcomes(reader, expr)
+}
+
+func (trial *booleanProjection) outcomes(reader expressionReader, expr hcl.Expression) (alternativeResults, bool) {
 	inputs := []cty.Value{cty.False, cty.True, cty.NullVal(cty.Bool)}
 	result := alternativeResults{guaranteed: true}
 
@@ -85,11 +90,12 @@ var projectionFunctions = func() map[string]function.Function { //nolint:gocheck
 }()
 
 type booleanProjection struct {
-	nullable    bool
-	failedLocal bool
-	name        string
-	binding     cty.Value
-	locals      map[string]cty.Value
+	requireReadableInput bool
+	nullable             bool
+	failedLocal          bool
+	name                 string
+	binding              cty.Value
+	locals               map[string]cty.Value
 }
 
 // An unavailable function or external reference is missing evidence, not an
@@ -190,26 +196,34 @@ func (trial *booleanProjection) reference(reader expressionReader, expr hcl.Expr
 			return value, supported && value != cty.NilVal
 		}
 	case "var":
-		decl := reader.variableDeclaration(ref)
-		if decl == cty.NilVal || decl.ContainsMarked() {
-			return cty.NilVal, false
-		}
+		return trial.input(reader, expr, ref, attr.Name)
+	}
 
-		value, known := reader.value(expr)
-		if known && value.ContainsMarked() {
-			return cty.NilVal, false
-		}
+	return cty.NilVal, false
+}
 
-		if known && value.IsWhollyKnown() {
-			return value, true
-		}
+// A concrete witness needs a readable input. Other projections keep all
+// possibilities when the host cannot read an authored reference.
+func (trial *booleanProjection) input(reader expressionReader, expr hcl.Expression, ref hcl.Traversal, name string) (cty.Value, bool) {
+	decl := reader.variableDeclaration(ref)
+	if decl == cty.NilVal || decl.ContainsMarked() {
+		return cty.NilVal, false
+	}
 
-		if decl.Type() == cty.Bool && (trial.name == "" || trial.name == attr.Name) {
-			trial.name = attr.Name
-			trial.nullable = !decl.Range().DefinitelyNotNull()
+	value, known := reader.value(expr)
+	if !known && trial.requireReadableInput || known && value.ContainsMarked() {
+		return cty.NilVal, false
+	}
 
-			return trial.binding, true
-		}
+	if known && value.IsWhollyKnown() {
+		return value, true
+	}
+
+	if decl.Type() == cty.Bool && (trial.name == "" || trial.name == name) {
+		trial.name = name
+		trial.nullable = !decl.Range().DefinitelyNotNull() && (!trial.requireReadableInput || !value.Range().DefinitelyNotNull())
+
+		return trial.binding, true
 	}
 
 	return cty.NilVal, false

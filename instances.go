@@ -3,6 +3,7 @@ package main
 import (
 	"iter"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,6 +21,7 @@ import (
 // TFLint's EvaluateExpr operates in module scope. Iterators belong to an
 // individual resource or dynamic block and are inherited by its descendants.
 type evaluationScope struct {
+	hasInputValidation   bool // a validation can constrain other variables through locals
 	requireValueEvidence bool // a placeholder for an unevaluated expression cannot establish a value
 	module               func(hcl.Expression) (cty.Value, bool)
 	files                map[string]*hcl.File
@@ -63,12 +65,13 @@ func moduleScope(runner tflint.Runner, mod module) evaluationScope {
 	}
 
 	return evaluationScope{
-		module:         evaluate,
-		files:          mod.files,
-		locals:         mod.locals,
-		variables:      mod.variables,
-		deferredLocals: map[string]bool{},
-		foldedLocals:   map[string]localRecovery{},
+		hasInputValidation: mod.hasInputValidation,
+		module:             evaluate,
+		files:              mod.files,
+		locals:             mod.locals,
+		variables:          mod.variables,
+		deferredLocals:     map[string]bool{},
+		foldedLocals:       map[string]localRecovery{},
 		nativeVariables: sync.OnceValue(func() map[string]hcl.Traversal {
 			refs := map[string]hcl.Traversal{}
 
@@ -280,6 +283,10 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 	resource = resource.effective()
 
 	return func(yield func(evaluationScope) bool) {
+		if !scope.hasInputValidation && resource.hasEmptyOutcome(reader) {
+			return
+		}
+
 		switch {
 		case resource.count != nil && resource.forEach != nil:
 			return
@@ -302,6 +309,65 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 			yield(scope)
 		}
 	}
+}
+
+// A concrete public binding that produces no instances is enough to skip
+// the entire body. A possible collection length of zero is not a witness.
+func (resource repetition) hasEmptyOutcome(reader expressionReader) bool {
+	expr := resource.forEach
+	if resource.count != nil {
+		expr = resource.count
+	}
+
+	if expr == nil || len(reader.variables) == 0 {
+		return false
+	}
+
+	reader.checkingHost = true
+	if !reader.unresolvedInputs(expr, map[string]bool{}) {
+		return false
+	}
+
+	// length has a zero result precisely on an empty collection or string.
+	// The concrete trials can evaluate its argument without implementing length.
+	byLength := false
+
+	if resource.count != nil {
+		if call, ok := reader.resolveAlias(expr).expr.(*hclsyntax.FunctionCallExpr); ok &&
+			strings.TrimPrefix(call.Name, "core::") == "length" && !call.ExpandFinal && len(call.Args) == 1 {
+			expr = call.Args[0]
+			byLength = true
+		}
+	}
+
+	trial := booleanProjection{requireReadableInput: true}
+
+	outcomes, supported := trial.outcomes(reader, expr)
+
+	return supported && slices.ContainsFunc(outcomes.values, func(value cty.Value) bool {
+		return resource.emptyValue(value, byLength)
+	})
+}
+
+// Invalid repetition values (for example, a null count or an empty tuple for
+// for_each) do not demonstrate a successful zero-instance expansion.
+func (resource repetition) emptyValue(value cty.Value, byLength bool) bool {
+	if value.IsNull() {
+		return false
+	}
+
+	typ := value.Type()
+	if byLength {
+		return typ == cty.String && value.AsString() == "" || knownCollection(value) && value.LengthInt() == 0
+	}
+
+	if resource.count != nil {
+		count, err := convert.Convert(value, cty.Number)
+
+		return err == nil && count.RawEquals(cty.Zero)
+	}
+
+	return (typ.IsMapType() || typ.IsObjectType() || typ.Equals(cty.Set(cty.String))) && value.LengthInt() == 0
 }
 
 func (scope evaluationScope) forEachInstances(expr hcl.Expression, reader expressionReader) iter.Seq[evaluationScope] {

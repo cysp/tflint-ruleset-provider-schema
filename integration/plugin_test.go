@@ -50,6 +50,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("deferred collections", testDeferredCollections)
 	t.Run("folded guards", testFoldedGuards)
 	t.Run("recovered children", testRecoveredChildren)
+	t.Run("recovered repetition", testRecoveredRepetition)
 	t.Run("recovered siblings", testRecoveredSiblings)
 	t.Run("reversed sets", testReversedSets)
 	t.Run("nullable choices", testNullableChoices)
