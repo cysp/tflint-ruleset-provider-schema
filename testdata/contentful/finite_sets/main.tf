@@ -29,6 +29,8 @@ locals {
   expanded = [for k in sort(tolist(setunion(local.operands...))) : local.table[k]]
   inline   = [for k in sort(tolist(setunion(local.ids, convert([], set(number))))) : local.table[k]]
   control  = [for k in sort(tolist(setunion(toset(concat(["m"], local.optional)), var.nums))) : local.table[k]]
+  members  = [contains(local.ids, "m") ? local.bad : local.good]
+  length   = [length(local.ids) > 0 ? local.bad : local.good]
 }
 
 output "expanded" {
@@ -43,6 +45,32 @@ output "control" {
   type  = list(object({ id = string, disabled = optional(bool, false) }))
   value = local.control
 }
+output "members" {
+  type  = list(object({ id = string, disabled = optional(bool, false) }))
+  value = local.members
+}
+output "length" {
+  type  = list(object({ id = string, disabled = optional(bool, false) }))
+  value = local.length
+}
+
+output "predicates" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    absent     = !contains(local.ids, "absent") ? local.bad : local.good
+    optional   = contains(local.ids, "z") ? local.bad : local.good
+    optional_n = length(local.ids) > 1 ? local.bad : local.good
+    upper      = 3 > length(local.ids) ? local.bad : local.good
+    exact      = length(local.ids) == 1 ? local.bad : local.good
+  }
+}
+
+output "private" {
+  sensitive = true
+  type      = object({ id = string, disabled = optional(bool, false) })
+  value     = contains(local.ids, sensitive(var.pick ? "m" : "absent")) ? local.bad : local.good
+}
+
 output "optional_first" {
   type  = object({ id = string, disabled = optional(bool, false) })
   value = { a = local.good, m = local.bad }[sort(tolist(setunion([toset(["m"]), toset(var.pick ? ["a"] : [])]...)))[0]]
@@ -67,6 +95,15 @@ resource "contentful_content_type" "page" {
 
 output "managed" { value = [for f in contentful_content_type.page.fields : [f.id, tostring(f.disabled)]] }
 
+output "bounds" {
+  type = map(object({ id = string, disabled = optional(bool, false) }))
+  value = {
+    minimum    = length(local.ids) >= 1 ? local.bad : local.good
+    maximum    = length(local.ids) <= 2 ? local.bad : local.good
+    impossible = length(local.ids) < 1 ? local.good : local.bad
+  }
+}
+
 output "nullable_operand" {
   value = can(convert([for k in setunion([toset(["m"]), var.pick ? toset(null) : toset(["m"])]...) : local.table[k]], list(object({ id = string, disabled = optional(bool, false) }))))
 }
@@ -82,6 +119,7 @@ output "other_operations" {
   value = {
     intersection = [for k in setintersection(toset(["m"]), local.operands...) : local.table[k]]
     subtraction  = [for k in setsubtract([local.ids, toset(["z"])]...) : local.table[k]]
+    empty        = [contains(setintersection(local.ids, toset(["absent"])), "m") ? local.good : local.bad]
   }
 }
 

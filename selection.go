@@ -81,6 +81,15 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 		}
 	}
 
+	// A public position or predicate can be fixed even while the host's
+	// collection is unknown. Choosing it also requires the operand to succeed.
+	if !ok || !value.IsKnown() && !value.IsMarked() {
+		derived := reader.alternative(expr)
+		if v := derived.value(); derived.guaranteed && v.IsKnown() && !v.IsMarked() {
+			return v, true
+		}
+	}
+
 	return value, ok
 }
 
@@ -412,8 +421,6 @@ func (results alternativeResults) selectEach(selectKey func(cty.Value) alternati
 }
 
 func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
-	const binaryArity = 2
-
 	name := strings.TrimPrefix(call.Name, "core::")
 	switch name {
 	case "merge":
@@ -428,6 +435,12 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 		return singleResult(cty.DynamicVal, false)
 	}
 
+	return reader.fixedCall(call, name)
+}
+
+func (reader expressionReader) fixedCall(call *hclsyntax.FunctionCallExpr, name string) alternativeResults {
+	const binaryArity = 2
+
 	switch name {
 	case "length", "tostring", "tonumber", "tobool", "flatten", "values", "one":
 		if len(call.Args) == 1 {
@@ -436,6 +449,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	case "convert":
 		if len(call.Args) == binaryArity {
 			return reader.conversionResult(call)
+		}
+	case "contains":
+		if len(call.Args) == binaryArity {
+			return reader.containsResult(call.Args[0], call.Args[1])
 		}
 	case "tolist", "sort":
 		return reader.stringSetList(call)

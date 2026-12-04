@@ -63,24 +63,25 @@ func finiteSetFindings(pick string) ([]finding, []finding) {
 	)
 
 	spans := []string{
-		"36,11-25", "40,11-23", "44,11-24", // expanded, converted and positional operands
-
+		"38,11-25", "42,11-23", "46,11-24", // expanded, converted and positional operands
+		"50,11-24", "54,11-23", // membership and length
+		"60,51-60", "63,42-51", "101,43-52", "102,43-52", "103,55-64", "122,97-106", // public bounds
 	}
-	managed := "65,69-72"
+	managed := "93,69-72"
 
 	if pick == "unset" {
-		managed = "65,21-74"
+		managed = "93,21-74"
 
-		spans = append(spans, "83,20-96", "84,20-89")
+		spans = append(spans, "120,20-96", "121,20-89")
 	} else {
-		spans = append(spans, "83,81-95", "84,74-88")
+		spans = append(spans, "120,81-95", "121,74-88")
 	}
 
 	switch pick {
 	case "false":
-		spans = append(spans, "48,33-42", "71,102-116")
+		spans = append(spans, "64,43-52", "76,33-42", "108,102-116")
 	case "true":
-		spans = append(spans, "89,81-95")
+		spans = append(spans, "61,45-54", "62,42-51", "127,81-95")
 	}
 
 	outputs := make([]finding, 0, len(spans))
@@ -99,14 +100,14 @@ func checkFiniteSetPlan(t *testing.T, plan tfjson.Plan, pick, repaired bool) {
 	required := []any{bad}
 	rows := required
 	flags := []any{[]any{"m", strconv.FormatBool(repaired)}}
-	first := bad
+	optional, first := good, bad
 	privateRows := []any{bad, good}
 
 	if pick {
 		rows = []any{bad, good}
 
 		flags = append(flags, []any{"z", "true"})
-		first = good
+		optional, first = bad, good
 		privateRows = []any{good}
 	}
 
@@ -114,7 +115,12 @@ func checkFiniteSetPlan(t *testing.T, plan tfjson.Plan, pick, repaired bool) {
 		checkOutput(t, plan, name, rows)
 	}
 
-	checkOutput(t, plan, "other_operations", map[string]any{"intersection": required, "subtraction": required})
+	checkOutput(t, plan, "members", required)
+	checkOutput(t, plan, "length", required)
+	checkOutput(t, plan, "predicates", map[string]any{"absent": bad, "optional": optional, "optional_n": optional, "upper": bad, "exact": first})
+	checkOutput(t, plan, "bounds", map[string]any{"minimum": bad, "maximum": bad, "impossible": bad})
+	checkOutput(t, plan, "other_operations", map[string]any{"intersection": required, "subtraction": required, "empty": required})
+	checkOutput(t, plan, "private", optional)
 	checkOutput(t, plan, "protected_operand", privateRows)
 	checkOutput(t, plan, "optional_first", first)
 	checkOutput(t, plan, "incompatible", false)

@@ -157,6 +157,7 @@ func combineStringSets(name string, args []alternativeResults, guaranteed bool) 
 	for i, input := range args {
 		guaranteed = guaranteed && input.guaranteed
 		operand, valid := input.membership()
+
 		if !valid {
 			if !emptyUnifiesWithString(input.value()) {
 				return unknown
@@ -173,14 +174,22 @@ func combineStringSets(name string, args []alternativeResults, guaranteed bool) 
 		} else {
 			members = members.combine(operand, name)
 		}
-
 	}
 
 	if needsString && !hasString {
 		return unknown
 	}
 
-	result := singleResult(cty.UnknownVal(cty.Set(cty.String)).RefineNotNull(), guaranteed)
+	return members.result(cty.Set(cty.String), guaranteed)
+}
+
+// The same membership bounds constrain the collection's cardinality for
+// every consumer of its cty value, including length after tolist or sort.
+func (members stringMembership) result(typ cty.Type, guaranteed bool) alternativeResults {
+	value := cty.UnknownVal(typ).Refine().NotNull().
+		CollectionLengthLowerBound(members.required.Length()).
+		CollectionLengthUpperBound(members.possible.Length()).NewValue()
+	result := singleResult(value, guaranteed)
 	result.stringSet = &members
 
 	return result
@@ -198,9 +207,39 @@ func (reader expressionReader) stringSetList(call *hclsyntax.FunctionCallExpr) a
 		return singleResult(cty.DynamicVal, false)
 	}
 
-	result := singleResult(cty.UnknownVal(cty.List(cty.String)).RefineNotNull(), input.guaranteed)
-	result.stringSet = input.stringSet
+	result := input.stringSet.result(cty.List(cty.String), input.guaranteed)
 	result.sequence = input.stringSet.rows(strings.TrimPrefix(call.Name, "core::") == "sort")
 
 	return result
+}
+
+// contains compares values without coercing its needle. Its result is a
+// non-null Boolean on the domain of non-null tuples, lists and sets, even if
+// the collection or needle is only known by type.
+func (reader expressionReader) containsResult(collection, needle hclsyntax.Expression) alternativeResults {
+	input := reader.alternative(collection)
+	item := reader.alternative(needle)
+
+	if len(input.values) == 0 || len(item.values) == 0 {
+		return alternativeResults{}
+	}
+
+	guaranteed := input.guaranteed && item.guaranteed
+	for _, value := range input.values {
+		typ := value.Type()
+		guaranteed = guaranteed && !value.IsMarked() && value.Range().DefinitelyNotNull() &&
+			(typ.IsSetType() || typ.IsListType() || typ.IsTupleType())
+	}
+
+	result := cty.UnknownVal(cty.Bool).RefineNotNull()
+
+	if name := item.value(); input.stringSet != nil && publicString(name) {
+		if input.stringSet.required.Has(name) {
+			result = cty.True
+		} else if !input.stringSet.possible.Has(name) {
+			result = cty.False
+		}
+	}
+
+	return singleResult(result, guaranteed)
 }
