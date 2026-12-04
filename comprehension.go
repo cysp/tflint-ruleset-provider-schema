@@ -20,6 +20,12 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 	}
 
 	input := reader.iterationInput(expr.CollExpr)
+	// A folded iterator binding may represent only the first successful try
+	// arm. Project the retained alternatives before accepting a host binding.
+	if projected, ok := reader.recoveredProjection(expr, input); ok {
+		return projected
+	}
+
 	if partialSet(input) && (expr.KeyExpr == nil || expr.Group) {
 		evidence := reader.forAlternatives(expr)
 		if expr.Group {
@@ -130,6 +136,24 @@ func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input
 	return result
 }
 
+func (reader expressionReader) recoveredProjection(loop *hclsyntax.ForExpr, host cty.Value) (shape, bool) {
+	if loop.KeyExpr != nil || !knownCollection(host) || !reader.unresolvedInputs(loop.CollExpr, map[string]bool{}) {
+		return shape{}, false
+	}
+
+	input := reader.alternative(loop.CollExpr)
+	rows := input.sequenceRows()
+
+	if !slices.ContainsFunc(rows, func(row collectionRow) bool { return !row.required || row.body.hasChoices() }) {
+		return shape{}, false
+	}
+
+	projected := reader.projectAlternatives(loop, input).sequence.shape(loop.Range())
+	projected.restricted = true
+
+	return projected, true
+}
+
 type generatedGroup struct {
 	hcl.Expression
 
@@ -181,7 +205,7 @@ func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr, input 
 // Rebuild the collection before selecting a try arm. HCL decides which
 // iterations survive, how keys convert to strings, and how groups are formed.
 func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternativeResults {
-	result := reader.projectFor(loop)
+	result := reader.projectAlternatives(loop, reader.alternative(loop.CollExpr))
 	if len(result.values) != 0 && !knownCollection(result.value()) {
 		if exact, ok := reader.invariantProjection(loop); ok {
 			return exact
@@ -191,8 +215,7 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 	return result
 }
 
-func (reader expressionReader) projectFor(loop *hclsyntax.ForExpr) alternativeResults {
-	input := reader.alternative(loop.CollExpr)
+func (reader expressionReader) projectAlternatives(loop *hclsyntax.ForExpr, input alternativeResults) alternativeResults {
 	if len(input.values) == 0 {
 		return input
 	}
@@ -212,7 +235,9 @@ func (reader expressionReader) projectFor(loop *hclsyntax.ForExpr) alternativeRe
 		input.sequence = input.stringSet.rows(false)
 	}
 
-	if input.sequence != nil && loop.KeyExpr == nil {
+	if rows := input.sequenceRows(); rows != nil && loop.KeyExpr == nil {
+		input.sequence = rows
+
 		return projectTupleRows(loop, input, operand)
 	}
 

@@ -58,7 +58,7 @@ func (rows orderedRows) shape(span hcl.Range) shape {
 			continue
 		}
 
-		appendElement(&result, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(row.body.value(), span)}})
+		appendElement(&result, row.body.source(span))
 	}
 
 	return result
@@ -80,6 +80,18 @@ func (input alternativeResults) objectValues() alternativeResults {
 	value := input.value()
 	if !knownCollection(value) || !value.Type().IsObjectType() && !value.Type().IsMapType() {
 		return singleResult(cty.DynamicVal, false)
+	}
+
+	if len(input.children) > 0 {
+		result := singleResult(cty.DynamicVal, input.guaranteed)
+		result.sequence = orderedRows{}
+
+		for key := range value.Elements() {
+			child := input.traverse(hcl.Traversal{hcl.TraverseIndex{Key: key}})
+			result.sequence = append(result.sequence, collectionRow{body: child, required: true})
+		}
+
+		return result
 	}
 
 	list, err := stdlib.ValuesFunc.Call([]cty.Value{value})
@@ -119,12 +131,19 @@ func (input alternativeResults) sequenceRows() orderedRows {
 	if input.sequence != nil {
 		return input.sequence
 	}
-	// A literal tuple can have several possible values for one of its children.
-	if len(input.children) > 0 && input.value().Type().IsTupleType() {
-		return orderedRows{}.appendInput(input)
+	// Recover the position across successful tuple or list alternatives. A
+	// constructor can also retain extra evidence for a single child.
+	if !input.hasChoices() {
+		return nil
 	}
 
-	return nil
+	for _, value := range input.values {
+		if !value.Type().IsTupleType() && !value.Type().IsListType() {
+			return nil
+		}
+	}
+
+	return orderedRows{}.appendInput(input)
 }
 
 // concat preserves each operand's order. A position is mandatory only when

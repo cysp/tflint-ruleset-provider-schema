@@ -25,7 +25,7 @@ func (source sourceExpr) value(reader expressionReader) (cty.Value, bool) {
 
 func (reader expressionReader) value(expr hcl.Expression) (cty.Value, bool) {
 	switch literal := expr.(type) {
-	case evaluatedExpr, *possibleValues, *generatedGroup:
+	case evaluatedExpr, *possibleValues, *generatedGroup, *recoveredChild:
 		value, _ := literal.Value(nil)
 
 		return value, true

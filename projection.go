@@ -34,6 +34,7 @@ func (reader expressionReader) splatAlternatives(expr *hclsyntax.SplatExpr) alte
 		}
 	}
 
+	input.sequence = input.sequenceRows()
 	if input.sequence == nil {
 		// Let HCL decide whether a scalar becomes a singleton or a null
 		// produces an empty tuple. A null list is an evaluation error.
@@ -124,6 +125,10 @@ func (row collectionRow) appendFlattenedValue(result orderedRows) orderedRows {
 		return result // this optional row cannot evaluate successfully
 	}
 
+	if len(row.body.values) > 1 {
+		return row.appendFlattenedChoices(result)
+	}
+
 	value := row.body.value()
 
 	typ := value.Type()
@@ -161,7 +166,50 @@ func (row collectionRow) appendFlattenedValue(result orderedRows) orderedRows {
 	return result
 }
 
+// Flatten each successful value before aligning its leaves by position. A
+// fallback may supply a tuple where another arm supplies an object directly.
+func (row collectionRow) appendFlattenedChoices(result orderedRows) orderedRows {
+	choices := alternativeResults{guaranteed: row.body.guaranteed}
+	for _, possible := range row.body.values {
+		wrapped := cty.TupleVal([]cty.Value{possible})
+
+		flattened, err := stdlib.FlattenFunc.Call([]cty.Value{wrapped})
+		if err != nil || !knownCollection(flattened) {
+			return nil
+		}
+
+		choices.values = append(choices.values, flattened)
+		// A nested partial set can reorder the flattened positions.
+		row.unordered = row.unordered || !possible.IsWhollyKnown()
+	}
+
+	for _, child := range (orderedRows{}).appendInput(choices) {
+		child.required = child.required && row.required
+		child.unordered = child.unordered || row.unordered
+		result = append(result, child)
+	}
+
+	return result
+}
+
 type iterationOperand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults
+
+// A tuple or object placeholder can omit the alternatives for a nested
+// child. A traversal of the iterator can select those alternatives directly.
+func (operand iterationOperand) withChildren(variable string, body alternativeResults) iterationOperand {
+	if len(body.values) != 1 || !body.hasChoices() {
+		return operand
+	}
+
+	return func(part hclsyntax.Expression, bindings map[string]cty.Value) alternativeResults {
+		ref, diags := hcl.AbsTraversalForExpr(part)
+		if !diags.HasErrors() && ref.RootName() == variable {
+			return body.traverse(ref[1:])
+		}
+
+		return operand(part, bindings)
+	}
+}
 
 func (operand iterationOperand) filter(loop *hclsyntax.ForExpr, bindings map[string]cty.Value) (cty.Value, bool) {
 	if loop.CondExpr == nil {
@@ -211,6 +259,7 @@ func projectTupleRow(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, 
 	// The input already accounts for constructing all rows. The filter and
 	// body run only for alternatives in which this row exists.
 	projected.body.guaranteed = true
+	operand = operand.withChildren(loop.ValVar, row.body)
 
 	for _, value := range row.body.values {
 		vars := iterationVariables(loop, key, value)

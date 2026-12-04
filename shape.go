@@ -154,6 +154,10 @@ func (reader expressionReader) inspectBound(expr hcl.Expression, value cty.Value
 		return reader.commonShape(alternatives.options, alternatives.Range())
 	}
 
+	if child, ok := expr.(*recoveredChild); ok {
+		return child.results.shape(reader, expr.Range())
+	}
+
 	if group, ok := expr.(*generatedGroup); ok {
 		return group.shape
 	}

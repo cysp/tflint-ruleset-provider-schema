@@ -144,6 +144,15 @@ func (results alternativeResults) hasChoices() bool {
 	return len(results.values) > 1 || results.sequence != nil || results.objectRows != nil || len(results.children) > 0 || results.stringSet != nil
 }
 
+// A folded scalar remains usable when every successful alternative agrees.
+func (results alternativeResults) refinesFoldedValue(folded cty.Value) bool {
+	if len(results.values) > 1 {
+		return slices.ContainsFunc(results.values, func(value cty.Value) bool { return !value.RawEquals(folded) })
+	}
+
+	return results.hasChoices()
+}
+
 // A containing expression can use one value directly. Keep multiple possible
 // results opaque when the containing operation cannot be applied to each one.
 func (results alternativeResults) value() cty.Value {
@@ -188,9 +197,35 @@ func (reader expressionReader) fallbackShape(call *hclsyntax.FunctionCallExpr) s
 	return result
 }
 
+// A synthetic child has the enclosing use's range. Delay the inspection of its
+// own children until a target type asks for them.
+type recoveredChild struct {
+	hcl.Expression
+
+	results alternativeResults
+}
+
+func (results alternativeResults) source(span hcl.Range) sourceExpr {
+	expr := hcl.StaticExpr(results.value(), span)
+	if results.hasChoices() {
+		return sourceExpr{expr: &recoveredChild{expr, results}}
+	}
+
+	return sourceExpr{expr: evaluatedExpr{expr}}
+}
+
 func (results alternativeResults) shape(reader expressionReader, span hcl.Range) shape {
-	if results.sequence != nil {
-		return results.sequence.shape(span)
+	if rows := results.sequenceRows(); rows != nil {
+		return rows.shape(span)
+	}
+
+	if len(results.children) > 0 && results.value().Type().IsObjectType() {
+		result := collectionShape(results.value(), span, func(key, _ cty.Value) sourceExpr {
+			return results.traverse(hcl.Traversal{hcl.TraverseIndex{Key: key}}).source(span)
+		})
+		result.restricted = true
+
+		return result
 	}
 
 	if len(results.values) == 1 {
@@ -202,7 +237,11 @@ func (results alternativeResults) shape(reader expressionReader, span hcl.Range)
 		choices = append(choices, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
 	}
 
-	return reader.commonShape(choices, span)
+	result := reader.commonShape(choices, span)
+	// A folded host binding can describe just one of several successful results.
+	result.restricted = true
+
+	return result
 }
 
 func (reader expressionReader) alternativeValue(expr hcl.Expression) cty.Value {
@@ -224,7 +263,12 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 		// HCL can fold equal arms or a fixed index before an input is
 		// bound. Its value on success does not prove evaluation succeeds.
 		if reader.unresolvedInputs(expr, map[string]bool{}) {
-			return singleResult(value, reader.reconstructAlternative(expr).guaranteed)
+			reconstructed := reader.reconstructAlternative(expr)
+			if reconstructed.refinesFoldedValue(value) {
+				return reconstructed
+			}
+
+			return singleResult(value, reconstructed.guaranteed)
 		}
 
 		return singleResult(value, true)
@@ -496,11 +540,12 @@ func (reader expressionReader) reverseAlternatives(call *hclsyntax.FunctionCallE
 			return input
 		}
 
-		if input.sequence != nil {
-			input.sequence = slices.Clone(input.sequence)
-			slices.Reverse(input.sequence)
+		if rows := input.sequenceRows(); rows != nil {
+			result := singleResult(cty.DynamicVal, input.guaranteed)
+			result.sequence = slices.Clone(rows)
+			slices.Reverse(result.sequence)
 
-			return input
+			return result
 		}
 
 		return applyCollection(stdlib.ReverseListFunc, []cty.Value{input.value()}, input.guaranteed)
