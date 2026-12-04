@@ -317,7 +317,10 @@ declared `nullable = false` supplies the non-null guarantee even when
 wrapped in `sensitive`. [Protected-length fixture](testdata/protected_length/main.tf)
 
 Some functions, such as `uuid()`, produce their value at apply time. A
-literal key beside `uuid()` can still be checked. When an operand combines
+literal key beside `uuid()` can still be checked. A shared apply-time choice
+can change two string sets while leaving a public member in their intersection.
+The rule can diagnose a discarded key on that member, or on a fixed field
+beside the deferred collection. When an operand combines
 that call with another operation, such as `tonumber(var.text) + length(uuid())`,
 the rule may have too little evidence that the operand produced a value.
 A valid conversion can then go unreported.

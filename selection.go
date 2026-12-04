@@ -312,6 +312,10 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	}
 
 	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
+		if value, deferred := deferredInput(call); deferred {
+			return singleResult(value, true)
+		}
+
 		return reader.functionAlternatives(call)
 	}
 
@@ -442,6 +446,8 @@ func (reader expressionReader) fixedCall(call *hclsyntax.FunctionCallExpr, name 
 	const binaryArity = 2
 
 	switch name {
+	case "substr":
+		return reader.substringResult(call.Args)
 	case "length", "tostring", "tonumber", "tobool", "flatten", "values", "one":
 		if len(call.Args) == 1 {
 			return reader.alternative(call.Args[0]).unaryCall(name)

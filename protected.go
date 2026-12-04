@@ -122,16 +122,18 @@ func (refs iteratorReferences) usedBy(expr hcl.Expression) bool {
 }
 
 func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool) {
-	return reader.localInputProtection(expr, map[string]bool{})
+	return reader.localInputProtection(expr, map[*hcl.Attribute]inputMarks{})
 }
 
-func (reader expressionReader) localInputProtection(expr hcl.Expression, seen map[string]bool) (bool, bool) {
-	marked, typeRefs := protectionSyntax(expr)
-	if marked {
+type inputMarks struct{ marked, unavailable bool }
+
+func (reader expressionReader) localInputProtection(expr hcl.Expression, cache map[*hcl.Attribute]inputMarks) (bool, bool) {
+	var unavailable bool
+
+	typeRefs := map[hcl.Range]bool{}
+	if reader.inspectInputSyntax(expr, typeRefs) {
 		return true, false
 	}
-
-	unavailable := false
 
 	for _, ref := range expr.Variables() {
 		if typeRefs[ref.SourceRange()] {
@@ -147,12 +149,23 @@ func (reader expressionReader) localInputProtection(expr hcl.Expression, seen ma
 			return true, false
 		}
 
+		if ok && value.IsKnown() {
+			continue
+		}
+
 		// A partial host value may lose the declaration's mark through a local.
-		if !ok || !value.IsKnown() {
-			if local := reader.unvisitedLocal(ref, seen); local != nil {
-				if marked, _ := reader.inModule().localInputProtection(local.Expr, seen); marked {
-					return true, false
-				}
+		if _, local := reader.localAttribute(ref); local != nil {
+			state := reader.localMarks(local, cache)
+			if state.marked {
+				return true, false
+			}
+
+			// A deferred local is deliberately withheld from the host. Its
+			// authored inputs can still establish that a choice is public.
+			if !ok && reader.module != nil && reader.module.deferred(local.Expr) {
+				unavailable = unavailable || state.unavailable
+
+				continue
 			}
 		}
 
@@ -162,18 +175,30 @@ func (reader expressionReader) localInputProtection(expr hcl.Expression, seen ma
 	return false, unavailable
 }
 
-// The type argument to convert is syntax. Its keywords are not references
-// to values, even when they occur inside a larger expression.
-func protectionSyntax(expr hcl.Expression) (bool, map[hcl.Range]bool) {
-	node, ok := expr.(hclsyntax.Node)
-	if !ok {
-		return false, nil
+func (reader expressionReader) localMarks(local *hcl.Attribute, cache map[*hcl.Attribute]inputMarks) inputMarks {
+	state, found := cache[local]
+	if !found {
+		cache[local] = inputMarks{unavailable: true} // A cycle cannot establish a public binding.
+		state.marked, state.unavailable = reader.inModule().localInputProtection(local.Expr, cache)
+		cache[local] = state
 	}
 
-	var (
-		marked   bool
-		typeRefs map[hcl.Range]bool
-	)
+	return state
+}
+
+// Type keywords within convert do not read a binding. A sensitive call
+// protects the result even when evaluating its containing local is deferred.
+func (reader expressionReader) inspectInputSyntax(expr hcl.Expression, typeRefs map[hcl.Range]bool) bool {
+	if hcljson.IsJSONExpression(expr) {
+		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.inspectInputSyntax(child, typeRefs) })
+	}
+
+	node, ok := expr.(hclsyntax.Node)
+	if !ok {
+		return false
+	}
+
+	var marked bool
 
 	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
 		call, ok := child.(*hclsyntax.FunctionCallExpr)
@@ -189,10 +214,6 @@ func protectionSyntax(expr hcl.Expression) (bool, map[hcl.Range]bool) {
 				return nil
 			}
 
-			if typeRefs == nil {
-				typeRefs = map[hcl.Range]bool{}
-			}
-
 			for _, ref := range call.Args[1].Variables() {
 				typeRefs[ref.SourceRange()] = true
 			}
@@ -201,7 +222,7 @@ func protectionSyntax(expr hcl.Expression) (bool, map[hcl.Range]bool) {
 		return nil
 	})
 
-	return marked, typeRefs
+	return marked
 }
 
 func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool) bool {
@@ -211,16 +232,22 @@ func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string
 }
 
 func (reader expressionReader) unvisitedLocal(ref hcl.Traversal, seen map[string]bool) *hcl.Attribute {
-	if len(ref) < 2 || ref.RootName() != "local" {
+	name, local := reader.localAttribute(ref)
+	if local == nil || seen[name] {
 		return nil
 	}
 
-	name, ok := ref[1].(hcl.TraverseAttr)
-	if !ok || seen[name.Name] || reader.locals[name.Name] == nil {
-		return nil
+	seen[name] = true
+
+	return local
+}
+
+func (reader expressionReader) localAttribute(ref hcl.Traversal) (string, *hcl.Attribute) {
+	if len(ref) >= 2 && ref.RootName() == "local" {
+		if name, ok := ref[1].(hcl.TraverseAttr); ok {
+			return name.Name, reader.locals[name.Name]
+		}
 	}
 
-	seen[name.Name] = true
-
-	return reader.locals[name.Name]
+	return "", nil
 }

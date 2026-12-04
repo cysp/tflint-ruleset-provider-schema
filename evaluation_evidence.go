@@ -79,6 +79,16 @@ func (reader expressionReader) evaluationEvidence(expr hcl.Expression) evaluatio
 		return possibleValue
 	}
 
+	return reader.deferredEvidence(expr)
+}
+
+// A deferred local has no host result. Its authored operands can still
+// establish a value without choosing an apply-time binding.
+func (reader expressionReader) deferredEvidence(expr hcl.Expression) evaluationEvidence {
+	if reader.module != nil && reader.module.deferred(expr) && reader.reconstructAlternative(expr).guaranteed {
+		return possibleValue
+	}
+
 	return unavailable
 }
 

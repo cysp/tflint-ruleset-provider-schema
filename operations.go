@@ -4,6 +4,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+	"github.com/zclconf/go-cty/cty/gocty"
 )
 
 // Use a public operand or its declared type. A conversion accepted for an
@@ -147,4 +148,28 @@ func (input alternativeResults) unaryCall(name string) alternativeResults {
 	}
 
 	return singleResult(value, input.guaranteed && safe)
+}
+
+// Substring bounds can be negative or beyond the end of the string. They
+// must be representable integers even when the string itself is deferred.
+func (reader expressionReader) substringResult(args []hclsyntax.Expression) alternativeResults {
+	const arity = 3
+	if len(args) != arity {
+		return singleResult(cty.DynamicVal, false)
+	}
+
+	input := reader.alternative(args[0])
+	str, safe := input.operand(cty.String)
+	guaranteed := input.guaranteed && safe && str.Range().DefinitelyNotNull()
+
+	for _, pos := range args[1:] {
+		index := reader.alternative(pos)
+		value, safe := index.operand(cty.Number)
+
+		var offset int
+
+		guaranteed = guaranteed && index.guaranteed && safe && value.IsKnown() && !value.IsNull() && gocty.FromCtyValue(value, &offset) == nil
+	}
+
+	return singleResult(cty.UnknownVal(cty.String).RefineNotNull(), guaranteed)
 }
