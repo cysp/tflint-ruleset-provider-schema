@@ -24,6 +24,8 @@ func testNullableChoices(t *testing.T) {
 		for _, guard := range []string{"unset", "null", "false", "true"} {
 			t.Run(guard, func(t *testing.T) {
 				if guard != "unset" {
+					t.Setenv("TF_VAR_tail", "true")
+
 					path := filepath.Join(root, "guard.auto.tfvars")
 					write(t, path, []byte("guard = "+guard+"\n"))
 					t.Cleanup(func() { write(t, path, nil) })
@@ -72,6 +74,11 @@ func nullableChoiceFindings(guard string, repaired bool) []finding {
 		}
 	}
 
+	findings = append(findings, finding{"nullable_choices/set_operands.tf:20,23-96", hint}, finding{"nullable_choices/set_operands.tf:25,11-115", hint})
+	if guard == "true" || guard == "false" {
+		findings = append(findings, finding{"nullable_choices/set_operands.tf:12,23-108", hint}, finding{"nullable_choices/set_operands.tf:16,113-128", hint})
+	}
+
 	for _, span := range spans {
 		findings = append(findings, finding{"nullable_choices/main.tf:" + span, hint})
 	}
@@ -95,6 +102,10 @@ func checkNullablePlan(t *testing.T, plan tfjson.Plan, guard string, repaired bo
 	}
 
 	checkOutput(t, plan, "ordinary_sibling", map[string]any{"row": selected})
+	checkOutput(t, plan, "known_length", map[string]any{"id": "b", "disabled": repaired, "tag": true})
+	checkOutput(t, plan, "folded_index", selected)
+	checkOutput(t, plan, "folded_operand", guard != "null")
+	checkOutput(t, plan, "caught_index", bad)
 	checkOutput(t, plan, "caught_match", selected)
 	checkOutput(t, plan, "caught_conversion", selected)
 	checkOutput(t, plan, "wrapped_object", selected)
