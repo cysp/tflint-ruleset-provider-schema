@@ -303,7 +303,7 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	// succeeds. Even one recoverable value can still depend on a guard that
 	// may fail. Preserve that value together with its success guarantee.
 	result := reader.reconstructAlternative(expr)
-	if result.guaranteed || result.value().IsKnown() || result.hasChoices() {
+	if len(result.values) == 0 || result.guaranteed || result.value().IsKnown() || result.hasChoices() {
 		return result
 	}
 
@@ -499,6 +499,8 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	switch name {
 	case "merge":
 		return reader.collectionCall(call, stdlib.MergeFunc)
+	case "jsonencode":
+		return reader.replayFunction(call, stdlib.JSONEncodeFunc)
 	case "reverse":
 		return reader.reverseAlternatives(call)
 	case "toset", "setsubtract", "setintersection", "setunion":
@@ -586,6 +588,10 @@ func (results alternativeResults) reversed(guaranteed bool) alternativeResults {
 			result.sequence = members.rows(false)
 
 			return result
+		}
+
+		if value, ok := results.exactSequenceValue(); ok {
+			return applyCollection(stdlib.ReverseListFunc, []cty.Value{value}, guaranteed)
 		}
 
 		if rows := results.sequenceRows(); rows != nil {

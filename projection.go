@@ -91,14 +91,12 @@ func (input alternativeResults) flattened() alternativeResults {
 		return applyCollection(stdlib.FlattenFunc, []cty.Value{input.value()}, input.guaranteed)
 	}
 
-	result := singleResult(cty.DynamicVal, input.guaranteed)
-
-	result.sequence = rows.flattenInto(orderedRows{}, collectionRow{required: true})
-	if result.sequence == nil {
+	flattened := rows.flattenInto(orderedRows{}, collectionRow{required: true})
+	if flattened == nil {
 		return singleResult(cty.DynamicVal, false)
 	}
 
-	return result
+	return flattened.tupleResult(input.guaranteed)
 }
 
 func (rows orderedRows) flattenInto(result orderedRows, parent collectionRow) orderedRows {
@@ -257,7 +255,7 @@ func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand
 		}
 	}
 
-	return result
+	return result.sequence.tupleResult(result.guaranteed)
 }
 
 func projectTupleRow(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, operand iterationOperand) (collectionRow, bool) {

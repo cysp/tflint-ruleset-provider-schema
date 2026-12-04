@@ -290,6 +290,12 @@ func (target typeConstraint) publicConversionInput(reader expressionReader, expr
 		}
 
 		if known := results.value(); !value.IsKnown() && known.IsKnown() || results.hasChoices() {
+			// A reconstructed tuple can validate the conversion without
+			// identifying which source iteration supplied each diagnostic.
+			if results.sequence != nil && !value.IsKnown() {
+				known = value
+			}
+
 			return known, target.acceptsInput(results, reader.explicit)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	hcljson "github.com/hashicorp/hcl/v2/json"
 	"github.com/terraform-linters/tflint-plugin-sdk/hclext"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 // A shared definition supplies the expression. Its consumer owns the diagnostic.
@@ -480,14 +481,22 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 
 	sequence := orderedRows{}
 	guaranteed := true
+	exact := make([]cty.Value, 0, len(inputs))
 
 	for _, input := range inputs {
 		guaranteed = guaranteed && input.guaranteed
+		if v, ok := input.exactSequenceValue(); ok {
+			exact = append(exact, v)
+		}
 
 		sequence = sequence.appendInput(input)
 		if sequence == nil {
 			return result
 		}
+	}
+
+	if len(exact) == len(inputs) {
+		return applyCollection(stdlib.ConcatFunc, exact, guaranteed)
 	}
 
 	result = singleResult(cty.UnknownVal(typ), guaranteed)

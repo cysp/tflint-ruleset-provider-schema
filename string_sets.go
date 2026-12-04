@@ -256,6 +256,15 @@ func (reader expressionReader) stringSetList(call *hclsyntax.FunctionCallExpr) a
 
 	input := reader.alternative(call.Args[0])
 	if input.stringSet == nil {
+		if v, ok := input.exactSequenceValue(); ok && strings.TrimPrefix(call.Name, "core::") == "tolist" {
+			list, err := convert.Convert(v, cty.List(cty.DynamicPseudoType))
+			if err != nil {
+				return alternativeResults{}
+			}
+
+			return singleResult(list, input.guaranteed)
+		}
+
 		return singleResult(cty.DynamicVal, false)
 	}
 

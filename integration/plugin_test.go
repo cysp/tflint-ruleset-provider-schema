@@ -47,6 +47,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("filter locals", testFilterLocals)
 	t.Run("string sets", testStringSets)
 	t.Run("finite set expressions", testFiniteSetExpressions)
+	t.Run("projected sequence", testProjectedSequence)
 	t.Run("deferred collections", testDeferredCollections)
 	t.Run("folded guards", testFoldedGuards)
 	t.Run("recovered children", testRecoveredChildren)

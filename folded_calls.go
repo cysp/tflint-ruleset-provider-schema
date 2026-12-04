@@ -305,6 +305,10 @@ func (reader expressionReader) replayFunction(call *hclsyntax.FunctionCallExpr, 
 // without requiring a value for an unrelated unknown or marked payload.
 func (input alternativeResults) replayOperands() []cty.Value {
 	if input.sequence != nil || input.objectRows != nil || input.stringSet != nil {
+		if value, ok := input.exactSequenceValue(); input.sequence != nil && ok {
+			return []cty.Value{value}
+		}
+
 		return nil
 	}
 

@@ -238,6 +238,27 @@ func (reader expressionReader) booleanReduction(call *hclsyntax.FunctionCallExpr
 // The order and values of elements cannot affect the length of a public
 // collection. Distinct successful results may have different cardinalities.
 func (input alternativeResults) collectionLength() (cty.Value, bool) {
+	if input.sequence != nil && len(input.values) == 1 && input.value().Type() == cty.DynamicPseudoType {
+		// Unordered rows can originate from a set whose unknown members
+		// coalesce. A surviving member still proves nonemptiness.
+		required := 0
+		unordered := false
+
+		for _, row := range input.sequence {
+			if row.required {
+				required++
+			}
+
+			unordered = unordered || row.unordered
+		}
+
+		if unordered {
+			required = min(required, 1)
+		}
+
+		return boundedLength(required, len(input.sequence)), true
+	}
+
 	lower, upper := math.MaxInt, 0
 
 	for _, value := range input.values {
@@ -254,10 +275,14 @@ func (input alternativeResults) collectionLength() (cty.Value, bool) {
 		return cty.NilVal, false
 	}
 
+	return boundedLength(lower, upper), true
+}
+
+func boundedLength(lower, upper int) cty.Value {
 	lo, hi := cty.NumberIntVal(int64(lower)), cty.NumberIntVal(int64(upper))
 	if lower == upper {
-		return lo, true
+		return lo
 	}
 
-	return cty.UnknownVal(cty.Number).Refine().NotNull().NumberRangeInclusive(lo, hi).NewValue(), true
+	return cty.UnknownVal(cty.Number).Refine().NotNull().NumberRangeInclusive(lo, hi).NewValue()
 }
