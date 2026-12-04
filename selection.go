@@ -239,7 +239,10 @@ func (results alternativeResults) shape(reader expressionReader, span hcl.Range)
 	}
 
 	if rows := results.sequenceRows(); rows != nil {
-		return rows.shape(span)
+		result := rows.shape(span)
+		results.addCommonRows(reader, &result, span)
+
+		return result
 	}
 
 	if len(results.children) > 0 && results.value().Type().IsObjectType() {

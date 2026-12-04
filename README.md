@@ -181,6 +181,8 @@ the finding. When every reachable argument could fail, the rule skips the call.
 When a selector can take several known values, the rules check a key shared
 by every successful `try` or `lookup` result. Tuple and object constructors
 retain these alternatives when their children are selected or projected.
+A whole-list conversion can check a public row present in every possible
+sequence, even when the alternatives place the row at different indexes.
 For `coalescelist`, a finding must survive in each possible first nonempty
 list or tuple. Terraform still evaluates later arguments and unused lookup defaults. A nullable Boolean guard
 can fail on null while its two successful selections still share the same

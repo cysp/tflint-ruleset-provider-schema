@@ -62,8 +62,12 @@ func testRecoveredSiblings(t *testing.T) {
 				checkOutput(t, plan, "filtered", filtered)
 				checkOutput(t, plan, "filtered_group", filtered)
 
+				other := map[string]any{"id": "skip", "disabled": true, "omitted": true}
+				prefix := []any{}
 				byName, ambiguous := []any{fixed}, []any{}
+
 				if binding != "null" {
+					prefix = append(prefix, other)
 					byName = append(byName, first)
 					ambiguous = []any{map[string]any{"disabled": repair.disabled}}
 				}
@@ -75,6 +79,8 @@ func testRecoveredSiblings(t *testing.T) {
 				checkOutput(t, plan, "tail", fixed)
 
 				checkOutput(t, plan, "changing_tail", tail)
+				checkOutput(t, plan, "complete_required", append(prefix, fixed))
+				checkOutput(t, plan, "complete_optional", append(prefix, tail))
 
 				for _, output := range []string{"by_name", "group", "first_list"} {
 					checkOutput(t, plan, output, first)
@@ -108,6 +114,13 @@ func siblingFindings(binding string, disabled, omitted bool) []finding {
 	if !omitted && binding != "" && binding != "null" {
 		for _, span := range []string{"12,36-39", "20,45-48", "24,11-60", "32,11-56", "36,46-49", "40,11-90"} {
 			result = append(result, finding{path + span, first})
+		}
+	}
+
+	if !disabled {
+		result = append(result, finding{path + "60,11-30", fixed})
+		if binding == "true" || binding == "false" {
+			result = append(result, finding{path + "64,11-30", fixed})
 		}
 	}
 
