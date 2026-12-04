@@ -196,6 +196,24 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	}
 
 	expr = unwrapValue(expr)
+	if member, nonNull := reader.singletonMember(expr); member.expr != nil {
+		scope := member.reader(reader)
+		if scope.active[member.expr] {
+			return singleResult(cty.DynamicVal, false)
+		}
+
+		if scope.active == nil {
+			scope.active = map[hcl.Expression]bool{}
+		}
+
+		scope.active[member.expr] = true
+		defer delete(scope.active, member.expr)
+
+		result := scope.alternative(member.expr)
+		result.guaranteed = result.guaranteed && nonNull
+
+		return result
+	}
 
 	switch part := expr.(type) {
 	case *hclsyntax.ScopeTraversalExpr:

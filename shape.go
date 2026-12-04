@@ -98,6 +98,7 @@ func appendElement(s *shape, elem sourceExpr) {
 }
 
 type expressionReader struct {
+	explicit             bool // an explicit conversion can be skipped by a caught evaluation error
 	requireValueEvidence bool
 	eval                 func(hcl.Expression) (cty.Value, bool)
 	module               *evaluationScope
@@ -190,6 +191,10 @@ func (reader expressionReader) inspectBound(expr hcl.Expression, value cty.Value
 }
 
 func (reader expressionReader) authored(expr hcl.Expression) shape {
+	if member, nonNull := reader.singletonMember(expr); member.expr != nil && (!reader.explicit || nonNull) {
+		return reader.read(member)
+	}
+
 	pairs, diags := hcl.ExprMap(expr)
 	if !diags.HasErrors() {
 		return reader.literalObject(expr, pairs)
@@ -221,19 +226,7 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 
 		return reader.traverse(source, node.Traversal, node.Range())
 	case *hclsyntax.IndexExpr:
-		key, ok := reader.selectorValue(node.Key)
-		if ok {
-			source := reader.inspect(node.Collection)
-
-			value := reader.selectKey(source, key, node.Range())
-
-			value.restricted = value.restricted || source.restricted || key.IsMarked()
-			if source.use != nil {
-				value.use = node.Range().Ptr()
-			}
-
-			return value
-		}
+		return reader.indexed(node)
 	case *hclsyntax.ConditionalExpr:
 		return reader.conditional(node)
 	}
@@ -255,6 +248,24 @@ func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) sh
 		if !call.ExpandFinal && reader.protectedLookup(call) {
 			return reader.protectedTry(call)
 		}
+	}
+
+	return shape{}
+}
+
+func (reader expressionReader) indexed(node *hclsyntax.IndexExpr) shape {
+	key, ok := reader.selectorValue(node.Key)
+	if ok {
+		source := reader.inspect(node.Collection)
+
+		value := reader.selectKey(source, key, node.Range())
+
+		value.restricted = value.restricted || source.restricted || key.IsMarked()
+		if source.use != nil {
+			value.use = node.Range().Ptr()
+		}
+
+		return value
 	}
 
 	return shape{}

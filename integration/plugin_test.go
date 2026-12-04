@@ -45,6 +45,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("protected length", testProtectedLength)
 	t.Run("protected composition", testProtectedComposition)
 	t.Run("prefix conversion", testPrefixConversion)
+	t.Run("singleton selection", testSingletonSelection)
 	t.Run("protected provider", testProtectedProvider)
 	t.Run("protected try results", testTryResults)
 	t.Run("provider iterator values", testProviderIteratorValues)

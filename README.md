@@ -77,6 +77,11 @@ TFLint can establish for input variables, function calls, comprehensions and
 conditional expressions. Supply the inputs used by the configuration you want
 to lint. When a selector is unknown, the rule can report a surplus key shared by
 every possible selection. It skips keys that occur in only some alternatives.
+A singleton object indexed by the public input that supplied its key selects
+its sole row on every successful evaluation. The rules also recognize
+`lookup`, a singleton constructed with `zipmap([key], [row])`, and the same
+input normalized by `lower` on both sides, including through local aliases.
+For an unbound nullable key, a caught explicit conversion can skip the row.
 A later assignment or `merge` argument can replace an entire nested value.
 The same precedence applies when a list or tuple supplies the final arguments
 to `merge` through `...`.

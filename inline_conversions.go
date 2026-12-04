@@ -79,6 +79,7 @@ func blockIdentity(block *hcl.Block) string {
 // Resolve the effective body and lexical bindings before inspecting the call.
 func checkInlineConversions(groups map[string]hcl.Blocks, scope evaluationScope, report reportIssue) {
 	reader := scope.reader()
+	reader.explicit = true
 
 	for _, layers := range groups {
 		fields := fieldsWithConversions(layers, reader)
@@ -396,7 +397,7 @@ func (walk *conversionWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 			}
 
 			target.checkDefaults(constantReader(walk.reader.files), sink)
-			target.check(walk.reader, sourceExpr{expr: expr.Args[0], use: walk.use}, explicitConversion, sink)
+			target.check(walk.reader, sourceExpr{expr: expr.Args[0], use: walk.use}, sink)
 		}
 	case *hclsyntax.BinaryOpExpr:
 		if walk.reader.shortCircuits(expr) {
