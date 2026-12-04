@@ -51,9 +51,12 @@ func testRecoveredSiblings(t *testing.T) {
 				first := map[string]any{"id": "keep-unstable", "disabled": true, "omitted": repair.omitted}
 
 				filtered := []any{first, fixed}
+				tail := fixed
+
 				if binding == "null" {
 					first = map[string]any{"id": "skip", "disabled": true, "omitted": true}
 					filtered = []any{fixed}
+					tail = first
 				}
 
 				checkOutput(t, plan, "filtered", filtered)
@@ -69,6 +72,9 @@ func testRecoveredSiblings(t *testing.T) {
 				checkOutput(t, plan, "ambiguous", ambiguous)
 				checkOutput(t, plan, "subset", []any{fixed})
 				checkOutput(t, plan, "stable_group", fixed)
+				checkOutput(t, plan, "tail", fixed)
+
+				checkOutput(t, plan, "changing_tail", tail)
 
 				for _, output := range []string{"by_name", "group", "first_list"} {
 					checkOutput(t, plan, output, first)
@@ -93,9 +99,9 @@ func siblingFindings(binding string, disabled, omitted bool) []finding {
 			filtered, subset, group = "12,11-70", "16,11-82", "36,11-84"
 		}
 
-		result = append(result, finding{path + filtered, fixed}, finding{path + subset, fixed}, finding{path + "28,11-74", fixed}, finding{path + group, fixed}, finding{path + "40,11-90", fixed})
+		result = append(result, finding{path + filtered, fixed}, finding{path + subset, fixed}, finding{path + "28,11-74", fixed}, finding{path + group, fixed}, finding{path + "40,11-90", fixed}, finding{path + "52,11-39", fixed})
 		if binding != "" && binding != "null" {
-			result = append(result, finding{path + "44,62-70", fixed})
+			result = append(result, finding{path + "44,62-70", fixed}, finding{path + "56,11-39", fixed})
 		}
 	}
 

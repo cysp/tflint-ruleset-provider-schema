@@ -70,6 +70,10 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	}
 
 	if protected {
+		if result, public := reader.publicOrderInvariant(expr); public {
+			return result, true
+		}
+
 		return cty.DynamicVal.Mark(marks.Sensitive), true
 	}
 
@@ -91,6 +95,21 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	}
 
 	return value, ok
+}
+
+// Order uncertainty alone can leave a public scalar invariant (for example,
+// nonzero cardinality). A protected selection or caught failure still needs
+// the ordinary opaque selector, even if the host folded it to a scalar.
+func (reader expressionReader) publicOrderInvariant(expr hcl.Expression) (cty.Value, bool) {
+	marked, missing := reader.inputProtection(expr)
+	if marked || missing || reader.protectedLocalLookup(expr, map[string]bool{}, false) {
+		return cty.NilVal, false
+	}
+
+	result := reader.reconstructAlternative(expr)
+	value := result.value()
+
+	return value, result.guaranteed && value.Type().IsPrimitiveType() && value.IsKnown() && !value.IsNull() && !value.IsMarked()
 }
 
 // try returns the first successful argument. A protected input can change
@@ -538,24 +557,58 @@ func (reader expressionReader) fixedCall(call *hclsyntax.FunctionCallExpr, name 
 }
 
 func (reader expressionReader) reverseAlternatives(call *hclsyntax.FunctionCallExpr) alternativeResults {
-	if !call.ExpandFinal && len(call.Args) == 1 {
-		input := reader.alternative(call.Args[0])
-		if len(input.values) == 0 {
-			return input
+	return reader.withCollectionOperands(call, func(args []alternativeResults, guaranteed bool) alternativeResults {
+		if len(args) != 1 {
+			return singleResult(cty.DynamicVal, false)
 		}
 
-		if rows := input.sequenceRows(); rows != nil {
-			result := singleResult(cty.DynamicVal, input.guaranteed)
+		return args[0].reversed(guaranteed)
+	})
+}
+
+func (results alternativeResults) reversed(guaranteed bool) alternativeResults {
+	if len(results.values) == 1 {
+		if members := results.stringSet; members != nil && results.value().Type().IsSetType() {
+			result := members.result(cty.List(cty.String), guaranteed)
+			result.sequence = members.rows(false)
+
+			return result
+		}
+
+		if rows := results.sequenceRows(); rows != nil {
+			result := singleResult(cty.DynamicVal, guaranteed)
 			result.sequence = slices.Clone(rows)
 			slices.Reverse(result.sequence)
 
 			return result
 		}
-
-		return applyCollection(stdlib.ReverseListFunc, []cty.Value{input.value()}, input.guaranteed)
 	}
 
-	return reader.collectionCall(call, stdlib.ReverseListFunc)
+	if slices.ContainsFunc(results.values, partialSet) {
+		if result, ok := unorderedSetSequence(results.values, guaranteed); ok {
+			return result
+		}
+	}
+
+	// Unequal lengths can align a common suffix only after reversal. A
+	// partially known set can still reorder or deduplicate its members.
+	result := alternativeResults{guaranteed: guaranteed}
+
+	for _, value := range results.values {
+		if partialSet(value) {
+			unknown := cty.UnknownVal(cty.List(value.Type().ElementType())).WithSameMarks(value)
+			result.guaranteed = result.guaranteed && value.Range().DefinitelyNotNull()
+			result.values = append(result.values, unknown)
+
+			continue
+		}
+
+		reversed := applyCollection(stdlib.ReverseListFunc, []cty.Value{value}, true)
+		result.guaranteed = result.guaranteed && reversed.guaranteed
+		result.values = append(result.values, reversed.values...)
+	}
+
+	return result
 }
 
 // A lookup can return a public value even when evaluating the collection or

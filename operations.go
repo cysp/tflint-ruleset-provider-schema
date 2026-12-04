@@ -127,7 +127,7 @@ func (input alternativeResults) unaryCall(name string) alternativeResults {
 	case "flatten":
 		return input.flattened()
 	case "length":
-		if input.stringSet != nil {
+		if input.stringSet != nil || input.sequence != nil && input.value().Type().IsListType() {
 			return singleResult(input.value().Length(), input.guaranteed)
 		}
 

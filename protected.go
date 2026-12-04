@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -14,12 +15,12 @@ import (
 // unmarked values. Follow these decisions through locals before using the
 // host's result as evidence of a name, a source range or an instance.
 func (reader expressionReader) protectedLookup(expr hcl.Expression) bool {
-	return reader.protectedLocalLookup(expr, map[string]bool{})
+	return reader.protectedLocalLookup(expr, map[string]bool{}, true)
 }
 
-func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen map[string]bool) bool {
+func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen map[string]bool, includeOrder bool) bool {
 	if hcljson.IsJSONExpression(expr) {
-		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.protectedLocalLookup(child, seen) })
+		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.protectedLocalLookup(child, seen, includeOrder) })
 	}
 
 	node, ok := expr.(hclsyntax.Node)
@@ -60,18 +61,13 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 			unboundControl = unboundControl || !known
 			protected = known && key.IsMarked()
 		case *hclsyntax.FunctionCallExpr:
-			name := strings.TrimPrefix(part.Name, "core::")
-			if name == "can" || name == "try" {
-				// Even a failing conversion has dependencies. Inspect its
-				// inputs, since there may be no result value to inspect.
-				var unbound bool
+			var unbound bool
 
-				protected, unbound = control.inputProtection(part)
-				unboundControl = unboundControl || unbound
-			}
+			protected, unbound = control.callProtection(part, includeOrder)
+			unboundControl = unboundControl || unbound
 		case *hclsyntax.ScopeTraversalExpr:
 			if !iteratorRefs[part.Traversal[0].SourceRange()] {
-				protected = reader.protectedLocal(part.Traversal, seen)
+				protected = reader.protectedLocal(part.Traversal, seen, includeOrder)
 			}
 		}
 
@@ -88,6 +84,47 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 	marked, unavailable := reader.inputProtection(expr)
 
 	return marked || unavailable
+}
+
+func (reader expressionReader) callProtection(call *hclsyntax.FunctionCallExpr, includeOrder bool) (bool, bool) {
+	switch strings.TrimPrefix(call.Name, "core::") {
+	case "reverse":
+		return includeOrder && reader.provisionalReverse(call), false
+	case "try", "can":
+		// A caught error can lose the marks of its operands.
+		return reader.inputProtection(call)
+	default:
+		return false, false
+	}
+}
+
+// The host can compute an index or predicate using cty's temporary order
+// for a set with unknown members. Inspect each possible source operand
+// before accepting that host result, including one supplied by expansion.
+func (reader expressionReader) provisionalReverse(call *hclsyntax.FunctionCallExpr) bool {
+	if !reader.unresolvedInputs(call, map[string]bool{}) {
+		return false
+	}
+
+	span := call.Range()
+	if reader.checkingOrder[span] {
+		return true
+	}
+
+	if reader.checkingOrder == nil {
+		reader.checkingOrder = map[hcl.Range]bool{}
+	}
+
+	reader.checkingOrder[span] = true
+	defer delete(reader.checkingOrder, span)
+
+	result := reader.withCollectionOperands(call, func(args []alternativeResults, _ bool) alternativeResults {
+		return singleResult(cty.BoolVal(len(args) == 1 && slices.ContainsFunc(args[0].values, partialSet)), true)
+	})
+
+	value := result.value()
+
+	return !value.RawEquals(cty.False)
 }
 
 func (reader expressionReader) iteratesPartialSet(source hcl.Expression) bool {
@@ -225,10 +262,10 @@ func (reader expressionReader) inspectInputSyntax(expr hcl.Expression, typeRefs 
 	return marked
 }
 
-func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool) bool {
+func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool, includeOrder bool) bool {
 	local := reader.unvisitedLocal(ref, seen)
 
-	return local != nil && reader.inModule().protectedLocalLookup(local.Expr, seen)
+	return local != nil && reader.inModule().protectedLocalLookup(local.Expr, seen, includeOrder)
 }
 
 func (reader expressionReader) unvisitedLocal(ref hcl.Traversal, seen map[string]bool) *hcl.Attribute {

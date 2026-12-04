@@ -43,3 +43,15 @@ output "ambiguous" {
   type  = list(object({ disabled = optional(bool, false) }))
   value = [for row in [local.row, { id = "skip-fixed" }] : { disbaled = true } if startswith(row.id, "keep")]
 }
+locals {
+  required_tail = try([[local.other, local.fixed]][var.q ? 0 : 0], [local.fixed])
+  changing_tail = try([[local.other, local.fixed]][var.q ? 0 : 0], [local.other])
+}
+output "tail" {
+  type  = object({ id = string, disabled = optional(bool, false), omitted = optional(bool, false) })
+  value = reverse(local.required_tail)[0]
+}
+output "changing_tail" {
+  type  = object({ id = string, disabled = optional(bool, false), omitted = optional(bool, false) })
+  value = reverse(local.changing_tail)[0]
+}
