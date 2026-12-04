@@ -246,10 +246,12 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 	for key, value := range input.value().Elements() {
 		vars := iterationVariables(loop, key, value)
 
-		keep, valid := operand.filter(loop, vars)
-		if !valid {
+		keep, guardGuaranteed := operand.filter(loop, vars)
+		if keep == cty.NilVal {
 			return result
 		}
+
+		guaranteed = guaranteed && guardGuaranteed
 
 		if keep.IsKnown() && keep.False() {
 			continue
@@ -261,7 +263,7 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 		}
 
 		row := collectionRow{body: body, required: keep.IsKnown(), unordered: unordered}
-		guaranteed = guaranteed && keep.Range().DefinitelyNotNull() && body.guaranteed
+		guaranteed = guaranteed && body.guaranteed
 
 		if loop.KeyExpr == nil {
 			rows = append(rows, row)

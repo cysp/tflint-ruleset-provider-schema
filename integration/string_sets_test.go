@@ -45,41 +45,48 @@ func testStringSets(t *testing.T) {
 
 		write(t, path, []byte(text))
 
-		hiddenBindings := []bool{false}
+		bindings := []stringSetBinding{{"unset", "", false}, {"false", "null", false}, {"true", `"bold"`, false}}
 		if !repair.disabled && !repair.omitted {
-			hiddenBindings = append(hiddenBindings, true)
+			bindings = append(bindings, stringSetBinding{"unset", "", true}, stringSetBinding{"false", `""`, true}, stringSetBinding{"true", `"plain"`, true})
 		}
 
-		for _, pick := range []string{"unset", "false", "true"} {
-			t.Run(repair.name+"/"+pick, func(t *testing.T) {
-				if pick != "unset" {
-					t.Setenv("TF_VAR_pick", pick)
+		for _, binding := range bindings {
+			t.Run(repair.name+"/"+binding.pick+"/hidden="+strconv.FormatBool(binding.hidden), func(t *testing.T) {
+				vars := ""
+
+				if binding.pick != "unset" {
+					t.Setenv("TF_VAR_pick", binding.pick)
+					vars = "extra_mark = " + binding.mark + "\n"
 				}
 
-				managedWant, declaredWant := stringSetFindings(pick, repair.disabled, repair.omitted)
+				write(t, filepath.Join(root, "mark.auto.tfvars"), []byte(vars))
+				t.Setenv("TF_VAR_hidden", strconv.FormatBool(binding.hidden))
+				managedWant, declaredWant := stringSetFindings(binding, repair.disabled, repair.omitted)
 
-				for _, hidden := range hiddenBindings {
-					choice := strconv.FormatBool(hidden)
-					t.Setenv("TF_VAR_hidden", choice)
-					write(t, config, provider)
-					t.Run("hidden="+choice+"/provider", func(t *testing.T) { checkLint(t, root, managedWant) })
-					write(t, config, declared)
-					t.Run("hidden="+choice+"/declared", func(t *testing.T) {
-						checkFindings(t, root, conversionRule, "warning", "The declared object type", declaredWant)
-					})
+				write(t, config, provider)
+				t.Run("provider", func(t *testing.T) { checkLint(t, root, managedWant) })
+				write(t, config, declared)
+				t.Run("declared", func(t *testing.T) {
+					checkFindings(t, root, conversionRule, "warning", "The declared object type", declaredWant)
+				})
 
-					if pick != "unset" {
-						checkStringSetPlan(t, terraformPlan(t, root), pick == "true", hidden, repair.disabled, repair.omitted)
-					}
+				if binding.pick != "unset" {
+					checkStringSetPlan(t, terraformPlan(t, root), binding, repair.disabled, repair.omitted)
 				}
 			})
 		}
 	}
 }
 
-func stringSetFindings(pick string, disabled, omitted bool) ([]finding, []finding) {
+type stringSetBinding struct {
+	pick, mark string // mark is an HCL literal so null differs from the string "null".
+	hidden     bool
+}
+
+func stringSetFindings(binding stringSetBinding, disabled, omitted bool) ([]finding, []finding) {
 	const (
 		path     = "string_sets/main.tf:"
+		guards   = "string_sets/comparisons.tf:"
 		required = `"` + statusTypo + `". Did you mean "disabled"?`
 		optional = `"` + galleryTypo + `". Did you mean "omitted"?`
 		first    = path + "86,11-52"
@@ -98,20 +105,23 @@ func stringSetFindings(pick string, disabled, omitted bool) ([]finding, []findin
 			declared = append(declared, finding{path + use.output, required})
 		}
 
-		if pick == "true" && !omitted {
+		if binding.pick == "true" && !omitted {
 			managed = append(managed, finding{path + use.resource, optional})
 			declared = append(declared, finding{path + use.output, optional})
 		}
 	}
 
 	if !disabled {
+		managed = append(managed, finding{guards + "20,21-34", required})
 		declared = append(declared,
-			finding{path + "91,11-27", required}, // direct selection
+			finding{guards + "27,11-24", required}, // string equality
+			finding{guards + "32,11-24", required}, // tostring(bool) equality
+			finding{path + "91,11-27", required},   // direct selection
 			finding{numbers, required},
 			finding{path + "145,11-93", required}, // mandatory sorted prefix
 		)
 
-		if pick == "false" {
+		if binding.pick == "false" {
 			declared = append(declared,
 				finding{first, required},
 				finding{path + "111,117-132", required}, // non-null set
@@ -120,14 +130,22 @@ func stringSetFindings(pick string, disabled, omitted bool) ([]finding, []findin
 		}
 	}
 
-	if pick == "true" && !omitted {
+	if binding.pick == "true" && !omitted {
 		declared = append(declared, finding{first, optional}, finding{numbers, optional})
+	}
+
+	if !disabled && binding.mark != "" && binding.mark != `""` {
+		declared = append(declared, finding{guards + "44,83-97", required}) // null short-circuits length
+
+		if binding.mark != "null" {
+			declared = append(declared, finding{guards + "43,26-101", required}) // caught comparison succeeds
+		}
 	}
 
 	return managed, declared
 }
 
-func checkStringSetPlan(t *testing.T, plan tfjson.Plan, pick, hidden, disabled, omitted bool) {
+func checkStringSetPlan(t *testing.T, plan tfjson.Plan, binding stringSetBinding, disabled, omitted bool) {
 	t.Helper()
 
 	field := func(id string, disabled, omitted bool) map[string]any {
@@ -138,7 +156,7 @@ func checkStringSetPlan(t *testing.T, plan tfjson.Plan, pick, hidden, disabled, 
 	rows := []any{mandatory}
 	flags := []any{[]any{"m", strconv.FormatBool(disabled), "false"}}
 
-	if pick {
+	if binding.pick == "true" {
 		rows = append([]any{field("a", false, omitted)}, rows...)
 		flags = append([]any{[]any{"a", "false", strconv.FormatBool(omitted)}}, flags...)
 	}
@@ -154,12 +172,31 @@ func checkStringSetPlan(t *testing.T, plan tfjson.Plan, pick, hidden, disabled, 
 	checkOutput(t, plan, "empty_numbers", rows)
 	checkOutput(t, plan, "empty_objects", false)
 	checkOutput(t, plan, "coerced", []any{safe})
-	checkOutput(t, plan, "caught", map[string]any{"null_set": !pick, "eager": !pick})
+	checkOutput(t, plan, "caught", map[string]any{"null_set": binding.pick == "false", "eager": binding.pick == "false"})
 
 	protected := []any{safe}
-	if !hidden {
+	if !binding.hidden {
 		protected = []any{mandatory, safe}
 	}
 
 	checkOutput(t, plan, "protected", protected)
+
+	byMark, byBool, private := []any{mandatory}, []any{mandatory}, []any{safe}
+	markFlags := []any{disabled}
+
+	if binding.mark == `"bold"` {
+		byMark = []any{safe, mandatory}
+		markFlags = []any{false, disabled}
+		private = []any{safe, mandatory}
+	}
+
+	if binding.pick == "true" {
+		byBool = []any{safe, mandatory}
+	}
+
+	checkOutput(t, plan, "by_mark", byMark)
+	checkOutput(t, plan, "by_bool", byBool)
+	checkOutput(t, plan, "mark_flags", markFlags)
+	checkOutput(t, plan, "protected_guard", private)
+	checkOutput(t, plan, "guard_failures", map[string]any{"caught": binding.mark != "null", "short": binding.mark != `""` && disabled})
 }

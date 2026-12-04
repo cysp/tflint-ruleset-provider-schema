@@ -295,10 +295,11 @@ the first segment of uncertain length. For example,
 when the operands evaluate successfully. With the operands reversed, the
 first row can depend on whether `local.optional` is empty.
 
-For an explicit `convert` with protected inputs, the rule also checks that
-evaluating its operand succeeds for every choice. A nullable Boolean used
-as a condition can fail before conversion, and `can` or `try` can catch
-that failure. A variable
+An expression can supply the same value whenever it succeeds and still fail
+for another binding. For example, `var.pick ? 0 : 0` fails when `pick` is
+null. A public comparison such as `var.pick == true` yields a Boolean even
+when `pick` is null. For an explicit `convert`, the rule considers whether
+an operand error can bypass the conversion through `can` or `try`. A variable
 declared `nullable = false` supplies the non-null guarantee even when
 wrapped in `sensitive`. [Protected-length fixture](testdata/protected_length/main.tf)
 
