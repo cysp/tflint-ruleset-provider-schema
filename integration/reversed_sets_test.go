@@ -22,7 +22,7 @@ func testReversedSets(t *testing.T) {
 			write(t, path, []byte(strings.ReplaceAll(input, statusTypo, "disabled")))
 		}
 
-		for _, sample := range []struct{ guard, key string }{{}, {"true", "a"}, {"false", "z"}, {"null", "a"}, {"true", "m"}} {
+		for _, sample := range []struct{ guard, key string }{{}, {"true", "a"}, {"false", "z"}, {"null", "a"}, {"null", "z"}, {"null", "m"}, {"true", "m"}} {
 			for _, private := range []string{"a", "z"} {
 				vars := `private = "` + private + `"` + "\n"
 				if sample.guard != "" {
@@ -47,7 +47,7 @@ func reversedSetFindings(guard, key string, repaired bool) []finding {
 		return nil
 	}
 
-	spans := []string{"39,39-48", "43,36-45"} // membership and nonzero length
+	spans := []string{"39,39-48", "43,36-45", "75,54-63"} // membership and nonzero length
 	if key == "z" {
 		spans = append(spans, "23,46-55")
 	}
@@ -64,6 +64,9 @@ func reversedSetFindings(guard, key string, repaired bool) []finding {
 		spans = append(spans, "51,68-77")
 	}
 
+	if guard != "" && (guard != "null" || key == "m") {
+		spans = append(spans, "65,48-57", "70,57-66")
+	}
 	var findings []finding
 	for _, span := range spans {
 		findings = append(findings, finding{"reversed_sets/main.tf:" + span, `"` + statusTypo + `". Did you mean "disabled"?`})
@@ -91,6 +94,9 @@ func checkReversedSetPlan(t *testing.T, plan tfjson.Plan, guard, key, private st
 	checkOutput(t, plan, "two", field(key != "m"))
 	checkOutput(t, plan, "caught", field(guard != "null"))
 	checkOutput(t, plan, "private", field(private == "z"))
+	checkOutput(t, plan, "recovered_length", field(true))
+	checkOutput(t, plan, "recovered_member", field(guard != "null" || key == "m"))
+	checkOutput(t, plan, "recovered_reverse_member", field(guard != "null" || key == "m"))
 
 	rows := []any{field(second)}
 	if key == "m" && guard != "null" {

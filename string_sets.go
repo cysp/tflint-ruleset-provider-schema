@@ -141,6 +141,11 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 	return reader.withCollectionOperands(call, func(args []alternativeResults, guaranteed bool) alternativeResults {
 		result := combineStringSets(name, args, guaranteed)
 		if result.stringSet == nil && name == "toset" && len(args) == 1 {
+			if rows := args[0].sequenceRows(); rows != nil {
+				if set, ok := rows.homogeneousSet(); ok {
+					return singleResult(set, guaranteed)
+				}
+			}
 			// An unknown member prevents finite membership bounds, but a
 			// safe element conversion still establishes a successful set.
 			if set, ok := reader.value(call); ok && partialSet(set) && !set.ContainsMarked() &&
@@ -151,6 +156,36 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 
 		return result
 	})
+}
+
+// A fixed homogeneous sequence converts to a set without coercion. A
+// varying member contributes an unknown of its public type; it can coalesce
+// with any matching member, but a nonempty input still gives a nonempty set.
+func (rows orderedRows) homogeneousSet() (cty.Value, bool) {
+	element := cty.NilType
+	values := make([]cty.Value, 0, len(rows))
+	for _, row := range rows {
+		if !row.required || len(row.body.values) == 0 {
+			return cty.NilVal, false
+		}
+		for _, possible := range row.body.values {
+			if element == cty.NilType {
+				element = possible.Type()
+			}
+			if element.HasDynamicTypes() || !possible.Type().Equals(element) {
+				return cty.NilVal, false
+			}
+		}
+		value, ok := row.body.operand(element)
+		if !ok {
+			return cty.NilVal, false
+		}
+		values = append(values, value)
+	}
+	if len(values) == 0 {
+		return cty.NilVal, false
+	}
+	return cty.SetVal(values), true
 }
 
 func combineStringSets(name string, args []alternativeResults, guaranteed bool) alternativeResults {

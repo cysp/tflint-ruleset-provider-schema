@@ -55,3 +55,22 @@ output "private" {
   type      = object({ id = string, disabled = optional(bool, false) })
   value     = reverse(toset(["m", local.private]))[1] == "m" ? local.bad : local.good
 }
+
+locals {
+  recovered_set = toset([try(["m"][var.q ? 0 : 0], "z"), var.s])
+}
+
+output "recovered_member" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = contains(local.recovered_set, "m") ? local.bad : local.good
+}
+
+output "recovered_reverse_member" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = contains(reverse(local.recovered_set), "m") ? local.bad : local.good
+}
+
+output "recovered_length" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = length(reverse(local.recovered_set)) > 0 ? local.bad : local.good
+}
