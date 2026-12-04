@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.4...v0.1.5) (2026-12-04)
+
+
+### Bug fixes
+
+* evaluate normalized keys in their Terraform iterator scope ([790ab47](https://github.com/cysp/tflint-ruleset-provider-schema/commit/790ab47dd71b0edcc5de540333569e737c423c9e))
+* follow singleton selections by the same public input ([f0f9979](https://github.com/cysp/tflint-ruleset-provider-schema/commit/f0f99799a4cde995f04320a5ca05fb799e508621))
+* preserve guaranteed rows of filtered object values ([972d9e4](https://github.com/cysp/tflint-ruleset-provider-schema/commit/972d9e422e7d17fec38863c820871b205ee5386c))
+
 ## [0.1.4](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.3...v0.1.4) (2026-12-04)
 
 
