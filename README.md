@@ -98,7 +98,8 @@ can be checked in the collection even when its index is unknown.
 `reverse` preserves these required rows and reverses their order. A fixed
 index can select a row only when every preceding position after reversal is
 also fixed. An explicit collection conversion needs compatible values for
-the optional rows as well.
+the optional rows as well. A tuple target additionally requires the exact
+length and a valid conversion at every declared position.
 A full splat such as `[*].field` can project the same member from each
 surviving row. Grouped comprehensions preserve input order within each
 public group. `flatten(values(groups))` visits those groups in key order.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
@@ -130,8 +131,13 @@ func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
 }
 
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
-	if rows := results.conversionRows(); rows != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
-		return target.acceptsAlternative(cty.TupleVal(rows.possibleElements()))
+	if rows := results.conversionRows(); rows != nil {
+		switch {
+		case target.typ.IsListType() || target.typ.IsSetType():
+			return target.acceptsAlternative(cty.TupleVal(rows.possibleElements()))
+		case target.typ.IsTupleType():
+			return target.acceptsTupleRows(rows)
+		}
 	}
 
 	for _, possible := range results.values {
@@ -141,6 +147,26 @@ func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 	}
 
 	return len(results.values) > 0
+}
+
+// Tuple conversion requires the exact length and compatibility at each position.
+func (target typeConstraint) acceptsTupleRows(rows orderedRows) bool {
+	if len(rows) != target.typ.Length() {
+		return false
+	}
+
+	for i, row := range rows {
+		element := typeConstraint{typ: target.typ.TupleElementType(i)}
+		if target.defaults != nil {
+			element.defaults = target.defaults.Children[strconv.Itoa(i)]
+		}
+
+		if !row.required || row.unordered || !element.acceptsResults(row.body) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Keep the before-conversion value with its source. A known failed conversion

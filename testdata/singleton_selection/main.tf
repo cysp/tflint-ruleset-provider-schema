@@ -133,3 +133,24 @@ output "nonnull_index" {
 output "nonnull_one" {
   value = can(convert(one(values({ (var.name) = local.payload })), object({ disabled = optional(bool, false), note = string })))
 }
+
+output "sole_tuple" {
+  type  = tuple([object({ disabled = optional(bool, false), note = string })])
+  value = values(local.named)
+}
+
+output "nullable_tuple" {
+  value = try(convert(values({ (var.maybe) = local.payload }), tuple([object({ disabled = optional(bool, false), note = string })]))[0].disabled, "caught")
+}
+
+output "positional_tuple" {
+  value = convert(concat(values(local.named), [7]), tuple([object({ disabled = optional(bool, false), note = string }), number]))[0].disabled
+}
+
+output "wrong_position" {
+  value = can(convert(concat(values(local.named), [7]), tuple([number, object({ disabled = optional(bool, false), note = string })])))
+}
+
+output "wrong_length" {
+  value = can(convert(values(local.named), tuple([object({ disabled = optional(bool, false), note = string }), number])))
+}
