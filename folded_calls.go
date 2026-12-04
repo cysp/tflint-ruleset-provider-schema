@@ -57,11 +57,24 @@ func (reader expressionReader) dependsOnRecovery(expr hcl.Expression, seen map[s
 }
 
 func (reader expressionReader) usesRecovery(expr hclsyntax.Expression, seen map[string]bool) bool {
+	var loops []*hclsyntax.ForExpr
+
 	folded := false
 	_ = hclsyntax.VisitAll(expr, func(child hclsyntax.Node) hcl.Diagnostics {
-		call, ok := child.(*hclsyntax.FunctionCallExpr)
-		if !folded && ok && !call.ExpandFinal {
-			folded = reader.foldedCatch(call)
+		switch part := child.(type) {
+		case *hclsyntax.ForExpr:
+			// VisitAll enters in depth-first order. Keep only possible
+			// ancestors so unrelated sibling loops do not accumulate.
+			for len(loops) > 0 && !loops[len(loops)-1].Range().Overlaps(part.Range()) {
+				loops = loops[:len(loops)-1]
+			}
+
+			loops = append(loops, part)
+		case *hclsyntax.FunctionCallExpr:
+			name := strings.TrimPrefix(part.Name, "core::")
+			if !folded && !part.ExpandFinal && (name == "try" || name == "can") {
+				folded = reader.scopedCatch(part, enclosingIterations(part, loops))
+			}
 		}
 
 		return nil
@@ -79,6 +92,51 @@ func (reader expressionReader) usesRecovery(expr hclsyntax.Expression, seen map[
 	}
 
 	return folded
+}
+
+// A catch may use an iterator field even though an unrelated field in the
+// same input is unknown. Only iteration bodies introduce their bindings.
+func enclosingIterations(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.ForExpr) []*hclsyntax.ForExpr {
+	var enclosing []*hclsyntax.ForExpr
+
+	needed := 0
+	refs := call.Variables()
+
+	for _, loop := range loops {
+		if !loop.Range().Overlaps(call.NameRange) || loop.CollExpr.Range().Overlaps(call.NameRange) {
+			continue
+		}
+
+		enclosing = append(enclosing, loop)
+		for _, ref := range refs {
+			if ref.RootName() == loop.ValVar || ref.RootName() == loop.KeyVar {
+				needed = len(enclosing)
+			}
+		}
+	}
+
+	return enclosing[:needed]
+}
+
+func (reader expressionReader) scopedCatch(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.ForExpr) bool {
+	if len(loops) == 0 {
+		return reader.foldedCatch(call)
+	}
+
+	loop := loops[0]
+	input := reader.iterationInput(loop.CollExpr)
+
+	if !knownCollection(input) || partialSet(input) {
+		return true
+	}
+
+	for key, value := range input.Elements() {
+		if reader.iterationScope(loop, key, value).scopedCatch(call, loops[1:]) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // The full constructor must succeed. Its fixed child can retain one value

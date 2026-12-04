@@ -208,6 +208,7 @@ output "unavailable_calls" {
     erased  = try({ id = element([format("%d", upper(local.token)), "bad"], 1), disbaled = true }, local.fallback)
     usable  = can(format("%s", local.token)) ? { id = "bad", disbaled = true } : local.fallback
     mixed   = can({ value = format("%d", upper(local.mixed)), selected = "ok" }.selected) ? { id = "bad", disbaled = true } : local.fallback
-    lexical = one([for local in [{ token = "12", bad = { id = "bad", disbaled = true }, ok = local.fallback }] : can(format("%d", local.token)) ? local.bad : local.ok])
+    lexical = one([for local in [{ token = "12", unused = var.tag, bad = { id = "bad", disbaled = true }, ok = local.fallback }] : can(format("%d", local.token)) ? local.bad : local.ok])
+    varying = one([for local in [{ token = var.q == null ? "no" : "12", unused = var.tag, bad = { id = "bad", disbaled = true }, ok = local.fallback }] : can(format("%d", local.token)) ? local.bad : local.ok])
   }
 }
