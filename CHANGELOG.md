@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.9](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.8...v0.1.9) (2026-12-04)
+
+
+### Bug fixes
+
+* decide public membership and cardinality predicates from finite sets ([2ff1113](https://github.com/cysp/tflint-ruleset-provider-schema/commit/2ff1113d8b72b07dfd784236dab36d1d65ad8f4c))
+* preserve proven positions and membership when reversing collections ([f425dee](https://github.com/cysp/tflint-ruleset-provider-schema/commit/f425dee4c92bfdc472f4bd86acda104b0164ffa1))
+* preserve public conversion evidence across deferred choices ([82710ad](https://github.com/cysp/tflint-ruleset-provider-schema/commit/82710ad0cfb5fa915ab43fd53468e1af60135275))
+* preserve public set operands across expansion and typed conversion ([7d1a392](https://github.com/cysp/tflint-ruleset-provider-schema/commit/7d1a392763c123aa5ff617e37904287ea51dd4ce))
+* preserve recovered children through collection projections ([0042893](https://github.com/cysp/tflint-ruleset-provider-schema/commit/0042893fe4a8b634ef6d519416c93f134d31e525))
+* preserve required rows inside nested flatten operands ([36cda22](https://github.com/cysp/tflint-ruleset-provider-schema/commit/36cda22cbe32a18bed156e733a88b73d60efaf82))
+* recover invariant rows from correlated Boolean filters ([6630ca5](https://github.com/cysp/tflint-ruleset-provider-schema/commit/6630ca5584fc9e6c293b2c6f3029ab863ef4651d))
+* retain independent host-evaluated rows across recovered choices ([6a796dd](https://github.com/cysp/tflint-ruleset-provider-schema/commit/6a796dd0cf57497783b3401a5e4d602b289085c0))
+
 ## [0.1.8](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.7...v0.1.8) (2026-12-04)
 
 
