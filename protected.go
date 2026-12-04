@@ -50,6 +50,11 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 		switch part := child.(type) {
 		case hclsyntax.ChildScope:
 			iteratorRefs.add(part)
+		case *hclsyntax.ForExpr:
+			// An unresolved set element can move when its value becomes known.
+			protected = control.iteratesPartialSet(part.CollExpr)
+		case *hclsyntax.SplatExpr:
+			protected = control.iteratesPartialSet(part.Source)
 		case *hclsyntax.IndexExpr:
 			key, known := control.value(part.Key)
 			unboundControl = unboundControl || !known
@@ -83,6 +88,12 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 	marked, unavailable := reader.inputProtection(expr)
 
 	return marked || unavailable
+}
+
+func (reader expressionReader) iteratesPartialSet(source hcl.Expression) bool {
+	value, ok := reader.value(source)
+
+	return ok && partialSet(value)
 }
 
 // Every prefix of a traversal belongs to the same lexical binding.

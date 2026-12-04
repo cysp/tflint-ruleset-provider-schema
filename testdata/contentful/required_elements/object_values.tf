@@ -70,3 +70,17 @@ output "optional_conversion" {
     id = string, name = string, type = string, required = bool, localized = bool, disabled = optional(bool, false), flag = bool
   }))))
 }
+
+resource "contentful_content_type" "grouped" {
+  space_id        = "example"
+  environment_id  = "test"
+  content_type_id = "grouped"
+  name            = "Grouped"
+  description     = ""
+  display_field   = "second"
+  fields          = flatten(values({ for e in local.entries : "fields" => e.row... if e.keep }))
+}
+
+output "grouped_fields" {
+  value = [for f in contentful_content_type.grouped.fields : [f.id, tostring(f.disabled)]]
+}

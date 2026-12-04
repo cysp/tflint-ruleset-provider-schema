@@ -99,6 +99,12 @@ can be checked in the collection even when its index is unknown.
 index can select a row only when every preceding position after reversal is
 also fixed. An explicit collection conversion needs compatible values for
 the optional rows as well.
+A full splat such as `[*].field` can project the same member from each
+surviving row. Grouped comprehensions preserve input order within each
+public group. `flatten(values(groups))` visits those groups in key order.
+A partially known set can establish a required row while its iteration order
+is still uncertain. A filter such as `one([for f in fields : f if f.id == "a"])`
+can select a row when it is the only possible match.
 Lists of the same known type also preserve their elements.
 When `concat` could coerce the elements first, the rules need the resulting
 value. Correcting a discarded key can change the number of distinct elements

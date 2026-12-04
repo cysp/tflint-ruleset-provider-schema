@@ -155,7 +155,7 @@ func (reader expressionReader) inspectBound(expr hcl.Expression, value cty.Value
 	}
 
 	if group, ok := expr.(*generatedGroup); ok {
-		return shape{elements: group.elements}
+		return group.shape
 	}
 
 	if converted, ok := expr.(*convertedDefault); ok {
@@ -227,6 +227,8 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 		return reader.traverse(source, node.Traversal, node.Range())
 	case *hclsyntax.IndexExpr:
 		return reader.indexed(node)
+	case *hclsyntax.SplatExpr:
+		return reader.splatAlternatives(node).sequence.shape(node.Range())
 	case *hclsyntax.ConditionalExpr:
 		return reader.conditional(node)
 	}
@@ -236,7 +238,7 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 
 func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) shape {
 	switch strings.TrimPrefix(call.Name, "core::") {
-	case "values", "reverse", "one":
+	case "values", "reverse", "one", "flatten":
 		if !call.ExpandFinal && len(call.Args) == 1 {
 			return reader.functionAlternatives(call).shape(reader, call.Range())
 		}

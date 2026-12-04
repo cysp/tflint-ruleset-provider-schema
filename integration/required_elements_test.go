@@ -44,6 +44,7 @@ func testRequiredElements(t *testing.T) {
 						{"required_elements/main.tf:54,12-56,24", message},
 						{"required_elements/object_values.tf:17,21-31", message},
 						{"required_elements/object_values.tf:40,21-40", message},
+						{"required_elements/object_values.tf:81,21-97", message},
 					}
 					declaredWant = []finding{
 						{"required_elements/main.tf:25,11-49", message},
@@ -101,6 +102,7 @@ func checkElementPlan(t *testing.T, plan tfjson.Plan, corrected, pick bool) {
 	}
 
 	checkOutput(t, plan, "reversed_fields", reversed)
+	checkOutput(t, plan, "grouped_fields", reversed)
 
 	fields, ok := plan.PlannedValues.Outputs["ranked_rows"].Value.([]any)
 	if !ok {

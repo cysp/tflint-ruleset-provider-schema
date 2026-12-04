@@ -142,6 +142,7 @@ func (reader expressionReader) fallbackShape(call *hclsyntax.FunctionCallExpr) s
 	var results alternativeResults
 
 	only := -1
+
 	lazy := strings.TrimPrefix(call.Name, "core::") == "try"
 	if lazy {
 		results, only = reader.tryResults(call)
@@ -167,6 +168,7 @@ func (reader expressionReader) fallbackShape(call *hclsyntax.FunctionCallExpr) s
 
 	result := results.shape(reader, span)
 	result.restricted = true
+
 	return result
 }
 
@@ -174,13 +176,16 @@ func (results alternativeResults) shape(reader expressionReader, span hcl.Range)
 	if results.sequence != nil {
 		return results.sequence.shape(span)
 	}
+
 	if len(results.values) == 1 {
 		return shapeFromValue(results.values[0], span)
 	}
+
 	choices := make([]sourceExpr, 0, len(results.values))
 	for _, value := range results.values {
 		choices = append(choices, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
 	}
+
 	return reader.commonShape(choices, span)
 }
 
@@ -248,6 +253,8 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 		return reader.indexAlternatives(part)
 	case *hclsyntax.ForExpr:
 		return reader.forAlternatives(part)
+	case *hclsyntax.SplatExpr:
+		return reader.splatAlternatives(part)
 	case *hclsyntax.ConditionalExpr:
 		return reader.conditionalAlternatives(part)
 	}
@@ -380,6 +387,10 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
+	case "flatten":
+		if len(call.Args) == 1 {
+			return reader.alternative(call.Args[0]).flattened()
+		}
 	case "values", "one":
 		if len(call.Args) == 1 {
 			input := reader.alternative(call.Args[0])
@@ -648,6 +659,14 @@ func (results alternativeResults) selectedChild(step hcl.Traverser) (alternative
 		}
 
 		return alternativeResults{}, false
+	}
+
+	if results.objectRows != nil {
+		if key, ok := constructorKey(cty.EmptyObject, step); ok {
+			child, found := results.children[key]
+
+			return child, found
+		}
 	}
 
 	if len(results.children) > 0 {
