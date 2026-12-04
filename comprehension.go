@@ -180,7 +180,7 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 	})
 
 	if !knownCollection(value) {
-		return possibleFilteredElements(loop, input, operand)
+		return reader.possibleFilteredElements(loop, input, operand)
 	}
 
 	return singleResult(value, guaranteed)
@@ -188,7 +188,7 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 
 // A protected predicate may omit a row. Check its body whenever the
 // predicate can be true, without choosing a length or an index.
-func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults) alternativeResults {
+func (reader expressionReader) possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults) alternativeResults {
 	result := singleResult(cty.DynamicVal, false)
 	if loop.KeyExpr != nil || loop.CondExpr == nil || !knownCollection(input.value()) {
 		return result
@@ -219,6 +219,7 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 	}
 
 	result.possibleElements = elements
+	result.fixedElement = reader.selectFromLayout(func() shape { return reader.requiredIterations(loop, input.value()) })
 	result.guaranteed = guaranteed
 
 	return result

@@ -360,9 +360,16 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 		return shape{}
 	}
 
-	result := shape{use: call.Range().Ptr(), elements: []sourceExpr{}}
+	result := reader.concatLayout(call.Args)
+	result.use = call.Range().Ptr()
 
-	for _, arg := range call.Args {
+	return result
+}
+
+func (reader expressionReader) concatLayout(args []hclsyntax.Expression) shape {
+	result := shape{elements: []sourceExpr{}}
+
+	for _, arg := range args {
 		part := reader.inspect(arg)
 		for _, elem := range part.indexedElements {
 			appendElement(&result, elem)
@@ -458,6 +465,7 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 
 	result = singleResult(cty.UnknownVal(typ), guaranteed)
 	result.possibleElements = elements
+	result.fixedElement = reader.selectFromLayout(func() shape { return reader.concatLayout(args) })
 
 	return result
 }

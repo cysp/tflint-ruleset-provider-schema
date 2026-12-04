@@ -119,6 +119,9 @@ type alternativeResults struct {
 	// that can occur. A dynamic type here denotes a tuple of unknown length.
 	// A homogeneous list retains its type in values.
 	possibleElements []cty.Value
+	// Recover a publicly fixed position from the same authored shape used for
+	// reporting. Other positions can depend on the protected collection length.
+	fixedElement func(cty.Value) (alternativeResults, bool)
 	// Only children that a single cty value cannot represent need this table.
 	// Object constructors use attribute names and tuples use decimal indexes.
 	children map[string]alternativeResults
@@ -458,15 +461,11 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 		return results
 	}
 
-	if len(results.children) > 0 {
-		if key, ok := constructorKey(results.value().Type(), steps[0]); ok {
-			if child, found := results.children[key]; found {
-				// Terraform evaluates every sibling before selecting this member.
-				child.guaranteed = child.guaranteed && results.guaranteed
+	if child, found := results.selectedChild(steps[0]); found {
+		// Terraform evaluates the whole operand before selecting its child.
+		child.guaranteed = child.guaranteed && results.guaranteed
 
-				return child.traverse(steps[1:])
-			}
-		}
+		return child.traverse(steps[1:])
 	}
 
 	selected := alternativeResults{guaranteed: results.guaranteed}
@@ -483,25 +482,49 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 	return selected
 }
 
+func (results alternativeResults) selectedChild(step hcl.Traverser) (alternativeResults, bool) {
+	if index, ok := step.(hcl.TraverseIndex); ok && results.fixedElement != nil {
+		return results.fixedElement(index.Key)
+	}
+
+	if len(results.children) > 0 {
+		if key, ok := constructorKey(results.value().Type(), step); ok {
+			child, found := results.children[key]
+
+			return child, found
+		}
+	}
+
+	return alternativeResults{}, false
+}
+
+// Resolve the lexical scope of a row only when an index asks for it.
+// The unordered cover of possible elements cannot establish a position.
+func (reader expressionReader) selectFromLayout(layout func() shape) func(cty.Value) (alternativeResults, bool) {
+	return func(key cty.Value) (alternativeResults, bool) {
+		source := layout().indexedElement(key)
+		if source.expr == nil {
+			return alternativeResults{}, false
+		}
+
+		return source.reader(reader).alternative(source.expr), true
+	}
+}
+
 func constructorKey(typ cty.Type, step hcl.Traverser) (string, bool) {
 	switch key := step.(type) {
 	case hcl.TraverseAttr:
 		return cty.NormalizeString(key.Name), typ.IsObjectType()
 	case hcl.TraverseIndex:
-		want := cty.String
 		if typ.IsTupleType() {
-			want = cty.Number
+			index, ok := sequenceIndex(key.Key)
+
+			return strconv.FormatInt(index, 10), ok
 		}
 
-		value, err := convert.Convert(key.Key, want)
+		value, err := convert.Convert(key.Key, cty.String)
 		if err != nil || !value.IsKnown() || value.IsNull() || value.IsMarked() {
 			return "", false
-		}
-
-		if typ.IsTupleType() {
-			index, accuracy := value.AsBigFloat().Int64()
-
-			return strconv.FormatInt(index, 10), accuracy == big.Exact
 		}
 
 		return value.AsString(), true
@@ -557,12 +580,31 @@ func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.R
 		return reader.read(source.member(key.AsString()))
 	}
 
-	index, acc := key.AsBigFloat().Int64()
-	if acc != big.Exact || index < 0 || index >= int64(len(source.elements)) {
-		return shape{}
+	return reader.read(source.indexedElement(key))
+}
+
+func (source shape) indexedElement(key cty.Value) sourceExpr {
+	index, ok := sequenceIndex(key)
+	if !ok || source.unordered || index >= int64(len(source.elements)) {
+		return sourceExpr{}
 	}
 
-	return reader.read(source.child(source.elements[index]))
+	return source.child(source.elements[index])
+}
+
+func sequenceIndex(key cty.Value) (int64, bool) {
+	if key == cty.NilVal || key.IsMarked() || key.IsNull() || !key.IsKnown() {
+		return 0, false
+	}
+
+	number, err := convert.Convert(key, cty.Number)
+	if err != nil {
+		return 0, false
+	}
+
+	index, accuracy := number.AsBigFloat().Int64()
+
+	return index, accuracy == big.Exact && index >= 0
 }
 
 // The Boolean can remain unknown after its public type and non-nullness
