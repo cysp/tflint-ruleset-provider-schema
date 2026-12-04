@@ -163,7 +163,9 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, s
 	}
 
 	protected := (ok && value.ContainsMarked()) || reader.protectedLookup(source.expr)
-	if !protected && (!ok || !value.IsWhollyKnown()) {
+	// An eager operand can fail on a protected input even when its value is
+	// discarded by a lookup or selection and the observed result is public.
+	if !protected && (site == explicitConversion || !ok || !value.IsWhollyKnown()) {
 		protected, _ = reader.inputProtection(source.expr)
 	}
 
