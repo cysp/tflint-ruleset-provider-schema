@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
+	"github.com/zclconf/go-cty/cty/set"
 )
 
 // Rows follow Terraform's tuple order or, for values(object), its key order.
@@ -279,4 +280,57 @@ func unorderedSetSequence(sets []cty.Value, guaranteed bool) (alternativeResults
 	}
 
 	return result, true
+}
+
+// Compare the original typed rows without the element coercion a Terraform
+// set would perform. A duplicate at this common source needs only one visit.
+type rowEquality struct{}
+
+func (rowEquality) Hash(row cty.Value) int                { return row.Hash() }
+func (rowEquality) Equivalent(left, right cty.Value) bool { return left.RawEquals(right) }
+func (rowEquality) SameRules(other set.Rules[cty.Value]) bool {
+	_, same := other.(rowEquality)
+
+	return same
+}
+
+// Retain independently located rows. A row present in every successful tuple
+// can also be visited by a list or set conversion, without giving it a
+// position or changing the length used by an index or tuple conversion.
+func (input alternativeResults) addCommonRows(reader expressionReader, rows *shape, span hcl.Range) {
+	if len(input.values) <= 1 {
+		return
+	}
+
+	for _, value := range input.values {
+		if (!value.Type().IsListType() && !value.Type().IsTupleType()) || !knownCollection(value) || !value.IsWhollyKnown() || value.ContainsMarked() {
+			return
+		}
+	}
+
+	equality := rowEquality{}
+
+	shared := set.NewSetFromSlice(equality, input.values[0].AsValueSlice())
+	for _, value := range input.values[1:] {
+		shared = shared.Intersection(set.NewSetFromSlice(equality, value.AsValueSlice()))
+	}
+
+	for row := range rows.allElements {
+		known, ok := row.value(reader)
+		if !ok || !known.IsWhollyKnown() || known.ContainsMarked() {
+			// Generated rows at this same use share the diagnostic location.
+			// An authored row at a different location might already own it.
+			if row.expr == nil || row.expr.Range() != span {
+				return
+			}
+
+			continue
+		}
+
+		shared.Remove(known)
+	}
+
+	for _, value := range shared.Values() {
+		rows.unindexedElements = append(rows.unindexedElements, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
+	}
 }

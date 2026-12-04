@@ -55,3 +55,11 @@ output "changing_tail" {
   type  = object({ id = string, disabled = optional(bool, false), omitted = optional(bool, false) })
   value = reverse(local.changing_tail)[0]
 }
+output "complete_required" {
+  type  = list(object({ id = string, disabled = optional(bool, false), omitted = optional(bool, false) }))
+  value = local.required_tail
+}
+output "complete_optional" {
+  type  = list(object({ id = string, disabled = optional(bool, false), omitted = optional(bool, false) }))
+  value = local.changing_tail
+}

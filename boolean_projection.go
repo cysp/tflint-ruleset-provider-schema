@@ -6,7 +6,6 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
-	"github.com/zclconf/go-cty/cty/set"
 )
 
 // Filtering rows independently loses correlations, e.g. when one row is
@@ -160,41 +159,4 @@ func (trial *booleanProjection) reference(reader expressionReader, expr hcl.Expr
 	}
 
 	return cty.NilVal, false
-}
-
-// Compare the original typed rows without the element coercion a Terraform
-// set would perform. A duplicate at this common source needs only one visit.
-type projectionRowEquality struct{}
-
-func (projectionRowEquality) Hash(row cty.Value) int                { return row.Hash() }
-func (projectionRowEquality) Equivalent(left, right cty.Value) bool { return left.RawEquals(right) }
-func (projectionRowEquality) SameRules(other set.Rules[cty.Value]) bool {
-	_, same := other.(projectionRowEquality)
-
-	return same
-}
-
-// Retain independently located rows. A row present in every successful tuple
-// can also be visited by a list or set conversion, without giving it a
-// position or changing the length used by an index or tuple conversion.
-func (results alternativeResults) addCommonRows(reader expressionReader, rows *shape, span hcl.Range) {
-	equality := projectionRowEquality{}
-
-	shared := set.NewSetFromSlice(equality, results.values[0].AsValueSlice())
-	for _, value := range results.values[1:] {
-		shared = shared.Intersection(set.NewSetFromSlice(equality, value.AsValueSlice()))
-	}
-
-	for row := range rows.allElements {
-		known, ok := row.value(reader)
-		if !ok || !known.IsWhollyKnown() || known.ContainsMarked() {
-			return // this authored row might already own the finding
-		}
-
-		shared.Remove(known)
-	}
-
-	for _, value := range shared.Values() {
-		rows.unindexedElements = append(rows.unindexedElements, sourceExpr{expr: evaluatedExpr{hcl.StaticExpr(value, span)}})
-	}
 }
