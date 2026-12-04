@@ -137,8 +137,8 @@ const (
 )
 
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
-	if results.possibleElements != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
-		return target.acceptsAlternative(cty.TupleVal(results.possibleElements))
+	if results.sequence != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
+		return target.acceptsAlternative(cty.TupleVal(results.sequence.elements))
 	}
 
 	for _, possible := range results.values {

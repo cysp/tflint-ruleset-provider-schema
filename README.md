@@ -231,9 +231,11 @@ unavailable. In a `try` expression, the rule follows a fallback when it can
 establish that the preceding argument failed. If TFLint cannot evaluate an
 operation and the cause is unknown, the fallback may go unchecked. When a
 protected input can select between objects, each possible object must also
-be compatible with the declared type. For example, a protected string
-whose contents determine whether it converts to a number can leave a
-conversion unchecked.
+be compatible with the declared type. This also applies to a row at a
+publicly fixed index. If a sensitive string in that row must convert to a
+Boolean, the rule skips the warning because success depends on its contents.
+If the target accepts the string directly, an independent surplus key can
+still be reported.
 
 For a list or set whose length depends on a sensitive input, a finding
 needs a row present for either choice and evidence that every possible row
