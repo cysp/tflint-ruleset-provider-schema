@@ -91,6 +91,10 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input cty.Value) shape {
 	result := shape{restricted: true}
 
+	if exact, ok := reader.invariantProjection(loop); ok {
+		return exact.shape(reader, loop.Range())
+	}
+
 	if loop.Group {
 		return reader.forAlternatives(loop).groupShape(loop.Range())
 	}
@@ -177,6 +181,17 @@ func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr, input 
 // Rebuild the collection before selecting a try arm. HCL decides which
 // iterations survive, how keys convert to strings, and how groups are formed.
 func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternativeResults {
+	result := reader.projectFor(loop)
+	if len(result.values) != 0 && !knownCollection(result.value()) {
+		if exact, ok := reader.invariantProjection(loop); ok {
+			return exact
+		}
+	}
+
+	return result
+}
+
+func (reader expressionReader) projectFor(loop *hclsyntax.ForExpr) alternativeResults {
 	input := reader.alternative(loop.CollExpr)
 	if len(input.values) == 0 {
 		return input
