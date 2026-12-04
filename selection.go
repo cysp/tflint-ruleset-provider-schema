@@ -116,6 +116,8 @@ type alternativeResults struct {
 	values     []cty.Value
 	guaranteed bool
 	sequence   *sequenceAlternatives
+	// Members of a filtered object whose exact key set is unknown, in key order.
+	filteredObject filteredRows
 	// Only children that a single cty value cannot represent need this table.
 	// Object constructors use attribute names and tuples use decimal indexes.
 	children map[string]alternativeResults
@@ -265,7 +267,7 @@ func (reader expressionReader) objectAlternatives(pairs []hcl.KeyValuePair) alte
 func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
 	results.guaranteed = results.guaranteed && child.guaranteed
 
-	if len(child.values) > 1 || child.sequence != nil || len(child.children) > 0 {
+	if len(child.values) > 1 || child.sequence != nil || child.filteredObject != nil || len(child.children) > 0 {
 		if results.children == nil {
 			results.children = map[string]alternativeResults{}
 		}
@@ -312,6 +314,16 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
+	case "values":
+		if len(call.Args) == 1 {
+			input := reader.alternative(call.Args[0])
+			if input.filteredObject != nil {
+				result := singleResult(cty.DynamicVal, input.guaranteed)
+				result.sequence = input.filteredObject.sequence()
+
+				return result
+			}
+		}
 	case "concat":
 		return reader.concatAlternatives(call.Args)
 	case "try":

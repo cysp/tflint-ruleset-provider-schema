@@ -29,6 +29,7 @@ func testProtectedComposition(t *testing.T) {
 			{"protected_composition/prefix.tf:24,15-32", message},
 			{"protected_composition/prefix.tf:42,15-45", message},
 			{"protected_composition/prefix.tf:47,19-89", message},
+			{"protected_composition/values.tf:12,15-34", message},
 		}
 
 		if corrected {
@@ -76,6 +77,15 @@ func testProtectedComposition(t *testing.T) {
 					checkOutput(t, plan, name, map[string]any{"disabled": corrected && pick == "false"})
 				}
 
+				ranked := []any{map[string]any{"disabled": corrected}}
+				if pick == "true" {
+					ranked = append([]any{map[string]any{"disabled": false}}, ranked...)
+				}
+
+				checkOutput(t, plan, "ranked_values", ranked)
+				checkOutput(t, plan, "ranked_first", ranked[0])
+				checkOutput(t, plan, "distinct_keys", pick == "false")
+				checkOutput(t, plan, "valid_rows", pick == "false")
 				checkOutput(t, plan, "tail_succeeds", pick == "false")
 				checkOutput(t, plan, "missing_index", []any{})
 				checkOutput(t, plan, "unknown_index", []any{})
