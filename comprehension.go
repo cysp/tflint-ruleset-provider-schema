@@ -20,6 +20,18 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 	}
 
 	input := reader.iterationInput(expr.CollExpr)
+	if partialSet(input) && (expr.KeyExpr == nil || expr.Group) {
+		evidence := reader.forAlternatives(expr)
+		if expr.Group {
+			return evidence.groupShape(expr.Range())
+		}
+
+		result := evidence.sequence.shape(expr.Range())
+		result.restricted = true
+
+		return result
+	}
+
 	layout := reader.projectIterations(expr, input)
 
 	projected := knownCollection(layout)
@@ -67,7 +79,7 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 			return makeElement(token, collectionValue(value, index))
 		})
 
-		return sourceExpr{expr: &generatedGroup{hcl.StaticExpr(cty.DynamicVal, expr.Range()), group.elements}}
+		return sourceExpr{expr: &generatedGroup{hcl.StaticExpr(cty.DynamicVal, expr.Range()), group}}
 	})
 	result.restricted = true // each body owns its own evidence and binding
 
@@ -78,7 +90,23 @@ func (reader expressionReader) comprehension(expr *hclsyntax.ForExpr, host cty.V
 // iterations still produce elements, even after an uncertain position.
 func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input cty.Value) shape {
 	result := shape{restricted: true}
-	if loop.KeyExpr != nil || loop.CondExpr == nil || !knownCollection(input) {
+
+	if loop.Group {
+		return reader.forAlternatives(loop).groupShape(loop.Range())
+	}
+
+	if loop.KeyExpr != nil || !knownCollection(input) {
+		if loop.KeyExpr == nil {
+			rows := reader.forAlternatives(loop).sequence
+			if rows != nil {
+				return rows.shape(loop.Range())
+			}
+		}
+
+		return result
+	}
+
+	if loop.CondExpr == nil {
 		return result
 	}
 
@@ -101,7 +129,7 @@ func (reader expressionReader) requiredIterations(loop *hclsyntax.ForExpr, input
 type generatedGroup struct {
 	hcl.Expression
 
-	elements []sourceExpr
+	shape shape
 }
 
 func knownCollection(value cty.Value) bool {
@@ -165,6 +193,14 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 		return reader.inIteration(loop, bindings).alternative(part)
 	}
 
+	if input.sequence != nil && loop.KeyExpr == nil {
+		return projectTupleRows(loop, input, operand)
+	}
+
+	if partialSet(input.value()) {
+		return possibleFilteredElements(loop, input, operand)
+	}
+
 	control := func(part hclsyntax.Expression, bindings map[string]cty.Value) cty.Value {
 		result := operand(part, bindings)
 		if !result.guaranteed || result.value().IsMarked() {
@@ -191,21 +227,22 @@ func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternat
 
 // A protected predicate may omit a row. Check its body whenever the
 // predicate can be true, without choosing a length or an index.
-func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand func(hclsyntax.Expression, map[string]cty.Value) alternativeResults) alternativeResults {
+func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults, operand iterationOperand) alternativeResults {
 	result := singleResult(cty.DynamicVal, false)
-	if loop.Group || loop.CondExpr == nil || !knownCollection(input.value()) {
+	if !knownCollection(input.value()) {
 		return result
 	}
 
 	rows := orderedRows{}
 
-	members := map[string]collectionRow{}
+	unordered := partialSet(input.value()) && (loop.KeyExpr == nil || loop.Group)
+	members := map[string]orderedRows{}
 	guaranteed := input.guaranteed
 
 	for key, value := range input.value().Elements() {
 		vars := iterationVariables(loop, key, value)
 
-		keep, valid := operand(loop.CondExpr, vars).boolean()
+		keep, valid := operand.filter(loop, vars)
 		if !valid {
 			return result
 		}
@@ -219,7 +256,7 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 			return alternativeResults{}
 		}
 
-		row := collectionRow{body, keep.IsKnown()}
+		row := collectionRow{body: body, required: keep.IsKnown(), unordered: unordered}
 		guaranteed = guaranteed && keep.Range().DefinitelyNotNull() && body.guaranteed
 
 		if loop.KeyExpr == nil {
@@ -231,22 +268,67 @@ func possibleFilteredElements(loop *hclsyntax.ForExpr, input alternativeResults,
 		// Even an optional iteration can invalidate the entire object with
 		// a null or duplicate key. Unknown and protected names cannot order it.
 		name, known := operand(loop.KeyExpr, vars).keyName()
-		if _, duplicate := members[name]; !known || duplicate {
+		if _, duplicate := members[name]; !known || duplicate && !loop.Group {
 			return result
 		}
 
-		members[name] = row
+		members[name] = append(members[name], row)
 	}
 
 	result.guaranteed = guaranteed
 	if loop.KeyExpr == nil {
 		result.sequence = rows
-	} else {
-		for _, name := range slices.Sorted(maps.Keys(members)) {
-			rows = append(rows, members[name])
+
+		return result
+	}
+
+	return groupedRows(members, loop.Group, guaranteed)
+}
+
+func groupedRows(members map[string]orderedRows, grouped, guaranteed bool) alternativeResults {
+	result := singleResult(cty.DynamicVal, guaranteed)
+	// Group members retain input order; Terraform orders the outer names.
+	result.objectRows = orderedRows{}
+	if grouped {
+		result.children = make(map[string]alternativeResults, len(members))
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		group := members[name]
+
+		row := group[0]
+		if grouped {
+			row = group.asGroup(guaranteed)
+			if row.required {
+				result.children[name] = row.body
+			}
 		}
 
-		result.objectRows = rows
+		result.objectRows = append(result.objectRows, row)
+	}
+
+	return result
+}
+
+func (rows orderedRows) asGroup(guaranteed bool) collectionRow {
+	if len(rows) == 1 {
+		rows[0].unordered = false
+	}
+
+	body := singleResult(cty.DynamicVal, guaranteed)
+	body.sequence = rows
+
+	return collectionRow{body: body, required: slices.ContainsFunc(rows, func(row collectionRow) bool { return row.required })}
+}
+
+// Only the groups containing a required row can be selected unconditionally.
+func (groups alternativeResults) groupShape(span hcl.Range) shape {
+	result := shape{restricted: true, present: map[string]bool{}}
+
+	for name, group := range groups.children {
+		item := &generatedGroup{hcl.StaticExpr(cty.DynamicVal, span), group.sequence.shape(span)}
+		result.present[name] = true
+		result.items = append(result.items, objectItem{name: name, literal: true, keyRange: span, value: sourceExpr{expr: item}})
 	}
 
 	return result

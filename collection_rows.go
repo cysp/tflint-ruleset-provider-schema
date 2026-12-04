@@ -13,14 +13,15 @@ import (
 // A required row survives every successful evaluation. An optional row makes
 // the positions of all later rows uncertain, even when they must survive.
 type collectionRow struct {
-	body     alternativeResults
-	required bool
+	body      alternativeResults
+	required  bool
+	unordered bool // iteration over a partially known set cannot establish this position
 }
 type orderedRows []collectionRow
 
 func (rows orderedRows) at(index int64) (alternativeResults, bool) {
 	for i, row := range rows {
-		if !row.required {
+		if !row.required || row.unordered {
 			break
 		}
 
@@ -49,6 +50,8 @@ func (rows orderedRows) shape(span hcl.Range) shape {
 	result := shape{elements: []sourceExpr{}, restricted: true}
 
 	for _, row := range rows {
+		result.partialElements = result.partialElements || row.unordered
+
 		if !row.required {
 			result.partialElements = true
 
