@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.10](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.9...v0.1.10) (2026-12-04)
+
+
+### Bug fixes
+
+* certify independent recovery consumers across public bindings ([a5cfd78](https://github.com/cysp/tflint-ruleset-provider-schema/commit/a5cfd78ccf305164ee65ff44c403734add22c680))
+* check nested recoveries with their iterator bindings ([ac35be5](https://github.com/cysp/tflint-ruleset-provider-schema/commit/ac35be5be68c56b2740368b72b1cb3dd42e18926))
+* decide public Boolean reductions from required and possible rows ([5922d9c](https://github.com/cysp/tflint-ruleset-provider-schema/commit/5922d9c35a23c0fc0851e00796998b6bd7fc5e1d))
+* keep unavailable calls distinct from proven success ([a5dc6ce](https://github.com/cysp/tflint-ruleset-provider-schema/commit/a5dc6ce3f2e521629409137bd201ba771a05ca3e))
+* preserve alternatives hidden by folded error recovery ([eb70d29](https://github.com/cysp/tflint-ruleset-provider-schema/commit/eb70d292eac91ae70fa95f87aa848101dca6d462))
+* respect enclosing lexical bindings when checking a folded catch ([9de260b](https://github.com/cysp/tflint-ruleset-provider-schema/commit/9de260b9a04c0c6fe797ae3e0ff40655981d2338))
+* retain nonempty public sets with unresolved members ([8f197b9](https://github.com/cysp/tflint-ruleset-provider-schema/commit/8f197b9c9d2084665ec4154ac9374d70de9f0c76))
+* retain rows shared across correlated filter results ([c03d93c](https://github.com/cysp/tflint-ruleset-provider-schema/commit/c03d93c3174260cda6dc8539f5e06353b1737de4))
+* retain rows shared by concrete fallback sequences ([f5c5392](https://github.com/cysp/tflint-ruleset-provider-schema/commit/f5c5392245fd06bfe7dbf89c0e3023f2d5c143b6))
+* use the traversal name to guard recursive local definitions ([7785363](https://github.com/cysp/tflint-ruleset-provider-schema/commit/778536359a230258682e25b1fc271356a6b63d0b))
+
+
+### Tests
+
+* format recovered selection fixtures ([afc2fca](https://github.com/cysp/tflint-ruleset-provider-schema/commit/afc2fcad5ffa937973154ed1e2a3d70d663dd984))
+
 ## [0.1.9](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.8...v0.1.9) (2026-12-04)
 
 
