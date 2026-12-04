@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.5...v0.1.6) (2026-12-04)
+
+
+### Bug fixes
+
+* evaluate portable string operations in Terraform iterator scope ([47fd1fa](https://github.com/cysp/tflint-ruleset-provider-schema/commit/47fd1fadea4b2a27a914c23a89bb0107a63d9d05))
+* preserve required rows through Terraform collection functions ([160eb42](https://github.com/cysp/tflint-ruleset-provider-schema/commit/160eb42ca46496ae7f0036d3b73e98d9366d4359))
+
 ## [0.1.5](https://github.com/cysp/tflint-ruleset-provider-schema/compare/v0.1.4...v0.1.5) (2026-12-04)
 
 
