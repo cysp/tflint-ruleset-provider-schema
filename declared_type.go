@@ -56,7 +56,7 @@ func (r *declaredTypeRule) Check(runner tflint.Runner) error {
 		target.checkDefaults(constants, issues.report)
 
 		if value := output["value"]; value != nil {
-			target.check(reader, sourceExpr{expr: value.Expr}, declaredConversion, issues.report)
+			target.check(reader, sourceExpr{expr: value.Expr}, issues.report)
 		}
 	}
 
@@ -129,13 +129,6 @@ func (target typeConstraint) acceptsAlternative(value cty.Value) bool {
 	return value.Type().Equals(target.typ.WithoutOptionalAttributesDeep()) || convert.GetConversion(value.Type(), target.typ) != nil
 }
 
-type conversionSite uint8
-
-const (
-	declaredConversion conversionSite = iota
-	explicitConversion
-)
-
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 	if results.sequence != nil && (target.typ.IsListType() || target.typ.IsSetType()) {
 		return target.acceptsAlternative(cty.TupleVal(results.sequence.elements))
@@ -152,12 +145,19 @@ func (target typeConstraint) acceptsResults(results alternativeResults) bool {
 
 // Keep the before-conversion value with its source. A known failed conversion
 // is a Terraform error; it cannot silently discard a key.
-func (target typeConstraint) check(reader expressionReader, source sourceExpr, site conversionSite, report reportIssue) {
+func (target typeConstraint) check(reader expressionReader, source sourceExpr, report reportIssue) {
 	if target.typ == cty.NilType || !containsObject(target.typ) {
 		return
 	}
 
+	source = reader.conversionSource(source)
+	if source.expr == nil {
+		return
+	}
+
+	reader = source.reader(reader)
 	value, ok := source.value(reader)
+
 	if (!ok || !value.IsKnown()) && reader.evaluationEvidence(source.expr) != possibleValue {
 		return
 	}
@@ -165,7 +165,7 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, s
 	protected := (ok && value.ContainsMarked()) || reader.protectedLookup(source.expr)
 	// An eager operand can fail on a protected input even when its value is
 	// discarded by a lookup or selection and the observed result is public.
-	if !protected && (site == explicitConversion || !ok || !value.IsWhollyKnown()) {
+	if !protected && (reader.explicit || !ok || !value.IsWhollyKnown()) {
 		protected, _ = reader.inputProtection(source.expr)
 	}
 
@@ -175,7 +175,7 @@ func (target typeConstraint) check(reader expressionReader, source sourceExpr, s
 		// A declaration must receive a value for the configuration to succeed.
 		// A protected choice can cause an inline convert's operand to fail
 		// inside try/can. Require public success for every such alternative.
-		if (protected && site == explicitConversion && !results.guaranteed) || !target.acceptsResults(results) {
+		if (protected && reader.explicit && !results.guaranteed) || !target.acceptsResults(results) {
 			return
 		}
 	} else {
@@ -214,7 +214,7 @@ func checkOptionalDefaults(reader expressionReader, expr hcl.Expression, use *hc
 	switch call.Name {
 	case "optional":
 		if len(call.Arguments) > 1 {
-			parseConstraint(arg).check(reader, sourceExpr{expr: call.Arguments[1], use: use}, declaredConversion, report)
+			parseConstraint(arg).check(reader, sourceExpr{expr: call.Arguments[1], use: use}, report)
 		}
 
 		checkOptionalDefaults(reader, arg, use, report)

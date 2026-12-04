@@ -294,7 +294,7 @@ func (call moduleCallInputs) check(expand func() moduleInstances, scope evaluati
 				}
 			}
 
-			call.targets[key].target.check(reader, source, declaredConversion, report)
+			call.targets[key].target.check(reader, source, report)
 		}
 
 		ordinal++
