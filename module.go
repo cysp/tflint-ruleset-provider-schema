@@ -66,12 +66,13 @@ type (
 		evaluate func() string
 	}
 	module struct {
-		dir       string
-		files     map[string]*hcl.File
-		locals    hcl.Attributes
-		variables map[string]cty.Value
-		resources map[resourceName]resourceConfig
-		providers map[string]providerSource
+		dir                string
+		files              map[string]*hcl.File
+		locals             hcl.Attributes
+		variables          map[string]cty.Value
+		hasInputValidation bool
+		resources          map[resourceName]resourceConfig
+		providers          map[string]providerSource
 	}
 )
 
@@ -137,6 +138,7 @@ func readModule(runner tflint.Runner) (module, error) {
 			case "resource":
 				err = mod.addResource(block)
 			case "variable":
+				mod.hasInputValidation = mod.hasInputValidation || hasValidationBlock(block)
 				mod.addVariable(block)
 			case "locals":
 				attrs, diags := block.Body.JustAttributes()
@@ -172,6 +174,12 @@ func moduleFileOrder(files map[string]*hcl.File) []string {
 	}
 
 	return append(primary, overrides...)
+}
+
+func hasValidationBlock(block *hcl.Block) bool {
+	body, _, diags := block.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "validation"}}})
+
+	return diags.HasErrors() || len(body.Blocks) != 0
 }
 
 // The declaration supplies a public type and any marks even when TFLint

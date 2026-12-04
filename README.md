@@ -152,6 +152,12 @@ functions. Independently authored keys can still be checked.
 For repeated resources and dynamic blocks, a finding needs at least one
 instance that would lose the key. Zero instances produce no finding. An unknown
 repetition count can prevent the rule from establishing that an instance exists.
+For a resource or module call, a concrete public Boolean binding that makes
+the entire declaration empty can also establish that its body is optional.
+The check evaluates the repetition expression, including the collection passed
+to a count of the form `length(...)`. It includes null for nullable inputs.
+It defers this proof in roots with custom variable validations, which may
+exclude a binding through a reference to another input.
 Terraform exposes the instance indexes of a directly sensitive resource count.
 The rule can use those indexes when checking the corresponding arguments.
 The rule also checks nested arguments inside provider-declared blocks and
