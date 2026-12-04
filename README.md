@@ -112,7 +112,10 @@ a required member from any operand. `setintersection` requires it in every opera
 the right. A fixed list or tuple of operands passed with `...` supplies the
 same evidence as positional arguments. An empty numeric set can unify with a
 string operand, including when its type comes from `convert([], set(number))`.
-A comprehension can use those members to select object rows.
+A comprehension can use those members to select object rows. `contains` can
+decide a public string is required or absent. The required and possible counts
+bound `length`, so a comparison can select a branch when that whole interval
+gives the same answer.
 `sort(tolist(...))` also establishes the string order. An optional earlier
 member can still move the row at a fixed index. When a member is protected,
 unresolved, null or requires element coercion, these bounds are unavailable.

@@ -74,16 +74,45 @@ func (reader expressionReader) operatorResult(operation *hclsyntax.Operation, op
 		return singleResult(cty.BoolVal(operation == hclsyntax.OpLogicalOr), true)
 	}
 
-	if known {
+	if known || operation.Type == cty.Bool {
 		value, err := operation.Impl.Call(values)
 		if err != nil {
 			return alternativeResults{}
 		}
 
-		return singleResult(value, total && canConvert)
+		return singleResult(refineComparison(operation, values, value), total && canConvert)
 	}
 
-	return singleResult(cty.UnknownVal(operation.Type).RefineNotNull(), total && canConvert && operation.Type == cty.Bool)
+	return singleResult(cty.UnknownVal(operation.Type).RefineNotNull(), false)
+}
+
+// Ordered comparisons are monotone. Evaluating both extremal pairs also
+// resolves inclusive boundaries that cty's unknown-number comparison leaves
+// open (for example, length >= 1 for a set with one mandatory member).
+func refineComparison(operation *hclsyntax.Operation, operands []cty.Value, value cty.Value) cty.Value {
+	if value.IsKnown() {
+		return value
+	}
+
+	switch operation {
+	case hclsyntax.OpLessThan, hclsyntax.OpLessThanOrEqual, hclsyntax.OpGreaterThan, hclsyntax.OpGreaterThanOrEqual:
+	default:
+		return value
+	}
+
+	left, right := operands[0].Range(), operands[1].Range()
+	lowerLeft, _ := left.NumberLowerBound()
+	upperLeft, _ := left.NumberUpperBound()
+	lowerRight, _ := right.NumberLowerBound()
+	upperRight, _ := right.NumberUpperBound()
+	low, lowErr := operation.Impl.Call([]cty.Value{lowerLeft, upperRight})
+	high, highErr := operation.Impl.Call([]cty.Value{upperLeft, lowerRight})
+
+	if lowErr == nil && highErr == nil && low.IsKnown() && low.RawEquals(high) {
+		return low
+	}
+
+	return value
 }
 
 // Length is defined for a non-null string or collection independently of
@@ -97,6 +126,10 @@ func (input alternativeResults) unaryCall(name string) alternativeResults {
 	case "flatten":
 		return input.flattened()
 	case "length":
+		if input.stringSet != nil {
+			return singleResult(input.value().Length(), input.guaranteed)
+		}
+
 		for _, value := range input.values {
 			if value.IsMarked() || !value.Range().DefinitelyNotNull() || !value.CanIterateElements() && value.Type() != cty.String {
 				input.guaranteed = false
