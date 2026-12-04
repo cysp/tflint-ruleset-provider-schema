@@ -24,6 +24,11 @@ func testProtectedComposition(t *testing.T) {
 			{"protected_composition/main.tf:29,15-34", message},
 			{"protected_composition/main.tf:53,15-29", message},
 			{"protected_composition/main.tf:59,15-47", message},
+			{"protected_composition/prefix.tf:13,15-57", message},
+			{"protected_composition/prefix.tf:18,23-39", message},
+			{"protected_composition/prefix.tf:24,15-32", message},
+			{"protected_composition/prefix.tf:42,15-45", message},
+			{"protected_composition/prefix.tf:47,19-89", message},
 		}
 
 		if corrected {
@@ -31,6 +36,10 @@ func testProtectedComposition(t *testing.T) {
 
 			want = nil
 		}
+
+		t.Run("unbound", func(t *testing.T) {
+			checkFindings(t, root, conversionRule, "warning", "The declared object type", want)
+		})
 
 		for _, pick := range []string{"false", "true"} {
 			t.Run(pick, func(t *testing.T) {
@@ -58,6 +67,16 @@ func testProtectedComposition(t *testing.T) {
 				checkOutput(t, plan, "selected_member", selected)
 				checkOutput(t, plan, "protected_index", selected)
 				checkOutput(t, plan, "tuple_sibling_error", selected)
+
+				for _, name := range []string{"prefix", "prefix_alias", "filtered_prefix", "nested_prefix", "unconverted_tail"} {
+					checkOutput(t, plan, name, map[string]any{"disabled": corrected})
+				}
+
+				for _, name := range []string{"shifted", "filtered_shifted"} {
+					checkOutput(t, plan, name, map[string]any{"disabled": corrected && pick == "false"})
+				}
+
+				checkOutput(t, plan, "tail_succeeds", pick == "false")
 				checkOutput(t, plan, "missing_index", []any{})
 				checkOutput(t, plan, "unknown_index", []any{})
 			})

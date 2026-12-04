@@ -240,6 +240,11 @@ needs a row present for either choice and evidence that every possible row
 converts to the element type. An optional row with an invalid field can
 therefore suppress a warning on a different, unconditional row. A public
 attribute name or fixed tuple index can select these rows through a local.
+An index into a `concat` or filtered tuple can also identify a row before
+the first segment of uncertain length. For example,
+`concat([local.field], local.optional)[0]` always selects `local.field`
+when the operands evaluate successfully. With the operands reversed, the
+first row can depend on whether `local.optional` is empty.
 
 For an explicit `convert` with protected inputs, the rule also checks that
 evaluating its operand succeeds for every choice. A nullable Boolean used
