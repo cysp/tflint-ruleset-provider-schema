@@ -135,7 +135,7 @@ func (target typeConstraint) acceptsInput(results alternativeResults, requireSuc
 }
 
 func (target typeConstraint) acceptsResults(results alternativeResults) bool {
-	if rows := results.conversionRows(); rows != nil {
+	if rows := results.sequenceRows(); rows != nil {
 		switch {
 		case target.typ.IsListType() || target.typ.IsSetType():
 			return target.acceptsCollectionRows(rows)
