@@ -132,6 +132,7 @@ resource "contentful_content_type" "selection" {
   fields = [
     element([local.chosen], 0),
     merge(jsondecode(jsonencode(local.chosen)), { id = "opaque" }),
+    merge(jsondecode(local.bag.encoded), { id = "fixed" }),
   ]
 }
 
@@ -156,4 +157,35 @@ output "bounded_length" {
 output "can_guard" {
   type  = object({ disabled = optional(bool, false) })
   value = can([local.bad][var.q ? 0 : 0]) ? { disbaled = true } : { disabled = false }
+}
+
+variable "tag" { type = string }
+variable "only_json" { type = bool }
+
+locals {
+  key = try(["a"][var.q ? 0 : 0], "b")
+  bag = { encoded = jsonencode(local.bad), recovered = local.chosen, tag = var.tag }
+  rows = [local.chosen, merge(local.bad, { id = var.tag }), local.bad]
+}
+
+output "fixed_children" {
+  type = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
+  value = [
+    jsondecode(local.bag.encoded),
+    element(local.rows, 1),
+    one(slice(local.rows, 2, 3)),
+    zipmap(["first", "second", "third"], local.rows).third,
+    local.key == local.key ? local.bad : local.healthy,
+    can([var.q][4]) ? local.healthy : local.bad,
+  ]
+}
+
+output "coercion" {
+  type  = object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool })
+  value = jsonencode(true ? 1 : try([1][var.q ? 0 : 0], "string")) == "1" ? local.bad : local.healthy
+}
+
+output "scoped" {
+  type = list(object({ id = string, disabled = optional(bool, false), name = string, type = string, required = bool, localized = bool }))
+  value = [for row in [local.bad, local.healthy] : element([try([row][var.q ? 0 : 0], local.healthy)], 0)]
 }

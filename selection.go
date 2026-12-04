@@ -809,8 +809,9 @@ func opaqueValue(input cty.Value) cty.Value {
 	return opaque
 }
 
+const bindingSteps = 2 // Terraform namespace and name.
+
 func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraversalExpr) alternativeResults {
-	const bindingSteps = 2 // Terraform namespace and name.
 
 	ref := expr.Traversal
 	if len(ref) < bindingSteps {

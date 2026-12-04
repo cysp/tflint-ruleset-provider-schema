@@ -67,6 +67,7 @@ func reversedSetFindings(guard, key string, repaired bool) []finding {
 	if guard != "" && (guard != "null" || key == "m") {
 		spans = append(spans, "65,48-57", "70,57-66")
 	}
+
 	var findings []finding
 	for _, span := range spans {
 		findings = append(findings, finding{"reversed_sets/main.tf:" + span, `"` + statusTypo + `". Did you mean "disabled"?`})

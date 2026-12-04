@@ -1,11 +1,15 @@
 package main
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 // Filtering rows independently loses correlations, e.g. when one row is
@@ -17,6 +21,14 @@ func (reader expressionReader) booleanProjections(loop *hclsyntax.ForExpr) (alte
 		return alternativeResults{}, false
 	}
 
+	result, ok := reader.booleanOutcomes(loop)
+
+	return result, ok && (len(result.values) == 1 || loop.KeyExpr == nil)
+}
+
+// Each trial uses complete public bindings. Lazy calls therefore see actual
+// failures, and repeated reads of a module variable see the same value.
+func (reader expressionReader) booleanOutcomes(expr hcl.Expression) (alternativeResults, bool) {
 	trial := booleanProjection{}
 	inputs := []cty.Value{cty.False, cty.True, cty.NullVal(cty.Bool)}
 	result := alternativeResults{guaranteed: true}
@@ -30,7 +42,7 @@ func (reader expressionReader) booleanProjections(loop *hclsyntax.ForExpr) (alte
 		trial.failedLocal = false
 		trial.locals = map[string]cty.Value{}
 
-		value, supported := trial.evaluate(reader, loop)
+		value, supported := trial.evaluate(reader, expr)
 		if !supported || trial.name == "" {
 			return alternativeResults{}, false
 		}
@@ -50,12 +62,27 @@ func (reader expressionReader) booleanProjections(loop *hclsyntax.ForExpr) (alte
 		}
 	}
 
-	if len(result.values) == 0 || len(result.values) > 1 && loop.KeyExpr != nil {
+	if len(result.values) == 0 {
 		return alternativeResults{}, false
 	}
 
 	return result, true
 }
+
+// The lazy functions belong only in the concrete trials. A host can fold
+// their arguments differently when a condition has not yet been bound.
+var projectionFunctions = func() map[string]function.Function { //nolint:gochecknoglobals // immutable evaluator declarations
+	functions := maps.Clone(iteratorFunctions)
+	for name, impl := range map[string]function.Function{
+		"can": tryfunc.CanFunc, "try": tryfunc.TryFunc,
+		"merge": stdlib.MergeFunc, "jsonencode": stdlib.JSONEncodeFunc, "jsondecode": stdlib.JSONDecodeFunc,
+	} {
+		functions[name] = impl
+		functions["core::"+name] = impl
+	}
+
+	return functions
+}()
 
 type booleanProjection struct {
 	nullable    bool
@@ -77,7 +104,7 @@ func (trial *booleanProjection) evaluate(reader expressionReader, expr hcl.Expre
 	supported := true
 	_ = hclsyntax.VisitAll(node, func(child hclsyntax.Node) hcl.Diagnostics {
 		if call, ok := child.(*hclsyntax.FunctionCallExpr); ok {
-			_, known := iteratorFunctions[call.Name]
+			_, known := projectionFunctions[call.Name]
 			supported = supported && known
 		}
 
@@ -93,7 +120,7 @@ func (trial *booleanProjection) evaluate(reader expressionReader, expr hcl.Expre
 		return cty.NilVal, false
 	}
 
-	ctx.Functions = iteratorFunctions
+	ctx.Functions = projectionFunctions
 
 	value, diags := expr.Value(ctx)
 	if diags.HasErrors() {

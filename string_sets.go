@@ -163,28 +163,35 @@ func (reader expressionReader) stringSetCall(call *hclsyntax.FunctionCallExpr) a
 // with any matching member, but a nonempty input still gives a nonempty set.
 func (rows orderedRows) homogeneousSet() (cty.Value, bool) {
 	element := cty.NilType
+
 	values := make([]cty.Value, 0, len(rows))
 	for _, row := range rows {
 		if !row.required || len(row.body.values) == 0 {
 			return cty.NilVal, false
 		}
+
 		for _, possible := range row.body.values {
 			if element == cty.NilType {
 				element = possible.Type()
 			}
+
 			if element.HasDynamicTypes() || !possible.Type().Equals(element) {
 				return cty.NilVal, false
 			}
 		}
+
 		value, ok := row.body.operand(element)
 		if !ok {
 			return cty.NilVal, false
 		}
+
 		values = append(values, value)
 	}
+
 	if len(values) == 0 {
 		return cty.NilVal, false
 	}
+
 	return cty.SetVal(values), true
 }
 
