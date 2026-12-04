@@ -360,16 +360,9 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 		return shape{}
 	}
 
-	result := reader.concatLayout(call.Args)
-	result.use = call.Range().Ptr()
+	result := shape{use: call.Range().Ptr(), elements: []sourceExpr{}}
 
-	return result
-}
-
-func (reader expressionReader) concatLayout(args []hclsyntax.Expression) shape {
-	result := shape{elements: []sourceExpr{}}
-
-	for _, arg := range args {
+	for _, arg := range call.Args {
 		part := reader.inspect(arg)
 		for _, elem := range part.indexedElements {
 			appendElement(&result, elem)
@@ -411,7 +404,7 @@ func (reader expressionReader) concatInputs(args []hclsyntax.Expression) ([]alte
 				first = typ
 			}
 
-			tuple = tuple && (typ.IsTupleType() || typ == cty.DynamicPseudoType && input.possibleElements != nil)
+			tuple = tuple && (typ.IsTupleType() || typ == cty.DynamicPseudoType && input.sequence != nil)
 			sameLists = sameLists && typ.IsListType() && typ.Equals(first)
 		}
 
@@ -442,32 +435,67 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 		return result
 	}
 
-	elements := []cty.Value{}
+	sequence := &sequenceAlternatives{}
 	guaranteed := true
 
 	for _, input := range inputs {
 		guaranteed = guaranteed && input.guaranteed
-
-		if input.possibleElements != nil {
-			elements = append(elements, input.possibleElements...)
-
-			continue
-		}
-
-		for _, value := range input.values {
-			if !knownCollection(value) {
-				return result
-			}
-
-			elements = append(elements, value.AsValueSlice()...)
+		if !sequence.appendInput(input) {
+			return result
 		}
 	}
 
 	result = singleResult(cty.UnknownVal(typ), guaranteed)
-	result.possibleElements = elements
-	result.fixedElement = reader.selectFromLayout(func() shape { return reader.concatLayout(args) })
+	result.sequence = sequence
 
 	return result
+}
+
+// Append only publicly reconstructed values. Once an operand's length varies,
+// later operands still contribute possible elements but cannot extend the prefix.
+func (sequence *sequenceAlternatives) appendInput(input alternativeResults) bool {
+	if inner := input.sequence; inner != nil {
+		sequence.elements = append(sequence.elements, inner.elements...)
+		if !sequence.partial {
+			sequence.prefix = append(sequence.prefix, inner.prefix...)
+		}
+
+		sequence.partial = sequence.partial || inner.partial
+
+		return true
+	}
+
+	var (
+		length int
+		varies bool
+	)
+
+	for i, value := range input.values {
+		if !knownCollection(value) {
+			return false
+		}
+
+		rows := value.AsValueSlice()
+
+		sequence.elements = append(sequence.elements, rows...)
+		if i == 0 {
+			length = len(rows)
+		} else {
+			varies = varies || len(rows) != length
+			length = min(length, len(rows))
+		}
+	}
+
+	if !sequence.partial {
+		for i := range length {
+			index := hcl.TraverseIndex{Key: cty.NumberIntVal(int64(i))}
+			sequence.prefix = append(sequence.prefix, input.traverse(hcl.Traversal{index}))
+		}
+	}
+
+	sequence.partial = sequence.partial || varies
+
+	return true
 }
 
 func (reader expressionReader) merge(call *hclsyntax.FunctionCallExpr) shape {

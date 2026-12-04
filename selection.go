@@ -115,16 +115,18 @@ func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) (alt
 type alternativeResults struct {
 	values     []cty.Value
 	guaranteed bool
-	// For a sequence of uncertain length, these values cover every element
-	// that can occur. A dynamic type here denotes a tuple of unknown length.
-	// A homogeneous list retains its type in values.
-	possibleElements []cty.Value
-	// Recover a publicly fixed position from the same authored shape used for
-	// reporting. Other positions can depend on the protected collection length.
-	fixedElement func(cty.Value) (alternativeResults, bool)
+	sequence   *sequenceAlternatives
 	// Only children that a single cty value cannot represent need this table.
 	// Object constructors use attribute names and tuples use decimal indexes.
 	children map[string]alternativeResults
+}
+
+// The element cover is sufficient for homogeneous list and set conversions.
+// Indexing needs a row at the same position in every possible result.
+type sequenceAlternatives struct {
+	elements []cty.Value
+	prefix   []alternativeResults
+	partial  bool
 }
 
 func singleResult(value cty.Value, guaranteed bool) alternativeResults {
@@ -149,7 +151,7 @@ func (reader expressionReader) protectedTry(call *hclsyntax.FunctionCallExpr) sh
 
 	span := call.Range()
 
-	if only >= 0 && results.possibleElements != nil {
+	if only >= 0 && results.sequence != nil {
 		source := reader.inspect(call.Args[only])
 		source.use = &span
 		source.restricted = true
@@ -263,7 +265,7 @@ func (reader expressionReader) objectAlternatives(pairs []hcl.KeyValuePair) alte
 func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
 	results.guaranteed = results.guaranteed && child.guaranteed
 
-	if len(child.values) > 1 || child.possibleElements != nil || len(child.children) > 0 {
+	if len(child.values) > 1 || child.sequence != nil || len(child.children) > 0 {
 		if results.children == nil {
 			results.children = map[string]alternativeResults{}
 		}
@@ -483,8 +485,12 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 }
 
 func (results alternativeResults) selectedChild(step hcl.Traverser) (alternativeResults, bool) {
-	if index, ok := step.(hcl.TraverseIndex); ok && results.fixedElement != nil {
-		return results.fixedElement(index.Key)
+	if index, ok := step.(hcl.TraverseIndex); ok && results.sequence != nil {
+		if i, public := sequenceIndex(index.Key); public && i < int64(len(results.sequence.prefix)) {
+			return results.sequence.prefix[i], true
+		}
+
+		return alternativeResults{}, false
 	}
 
 	if len(results.children) > 0 {
@@ -496,19 +502,6 @@ func (results alternativeResults) selectedChild(step hcl.Traverser) (alternative
 	}
 
 	return alternativeResults{}, false
-}
-
-// Resolve the lexical scope of a row only when an index asks for it.
-// The unordered cover of possible elements cannot establish a position.
-func (reader expressionReader) selectFromLayout(layout func() shape) func(cty.Value) (alternativeResults, bool) {
-	return func(key cty.Value) (alternativeResults, bool) {
-		source := layout().indexedElement(key)
-		if source.expr == nil {
-			return alternativeResults{}, false
-		}
-
-		return source.reader(reader).alternative(source.expr), true
-	}
 }
 
 func constructorKey(typ cty.Type, step hcl.Traverser) (string, bool) {
