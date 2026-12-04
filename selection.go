@@ -128,7 +128,8 @@ func singleResult(value cty.Value, guaranteed bool) alternativeResults {
 	return alternativeResults{values: []cty.Value{value}, guaranteed: guaranteed}
 }
 
-// These alternatives or child positions carry evidence that value() alone loses.
+// The single cty value omits alternatives, child positions, or evidence
+// about whether selecting a child can fail.
 func (results alternativeResults) hasChoices() bool {
 	return len(results.values) > 1 || results.sequence != nil || results.objectRows != nil || len(results.children) > 0
 }
@@ -213,10 +214,10 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 		return singleResult(value, true)
 	}
 	// A partially known value alone cannot prove that every eager operand
-	// succeeds. Preserve the distinct values of a fallible conditional: a null
-	// guard can fail, but it cannot produce any additional successful value.
+	// succeeds. Even one recoverable value can still depend on a guard that
+	// may fail. Preserve that value together with its success guarantee.
 	result := reader.reconstructAlternative(expr)
-	if result.guaranteed || result.hasChoices() {
+	if result.guaranteed || result.value().IsKnown() || result.hasChoices() {
 		return result
 	}
 
@@ -326,7 +327,8 @@ func (reader expressionReader) objectAlternatives(expr hcl.Expression, pairs []h
 func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
 	results.guaranteed = results.guaranteed && child.guaranteed
 
-	if child.hasChoices() {
+	// A concrete child value alone cannot represent failure of its operand.
+	if child.hasChoices() || !child.guaranteed && child.value().IsKnown() {
 		if results.children == nil {
 			results.children = map[string]alternativeResults{}
 		}
