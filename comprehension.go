@@ -221,7 +221,9 @@ func (reader expressionReader) projectIterations(expr *hclsyntax.ForExpr, input 
 // iterations survive, how keys convert to strings, and how groups are formed.
 func (reader expressionReader) forAlternatives(loop *hclsyntax.ForExpr) alternativeResults {
 	result := reader.projectAlternatives(loop, reader.alternative(loop.CollExpr))
-	if len(result.values) != 0 && !knownCollection(result.value()) {
+	// A known outer tuple can still contain a filtered tuple whose rows
+	// depend on the outer binding. Evaluate the enclosing lexical scope.
+	if len(result.values) != 0 && !result.value().IsWhollyKnown() {
 		if alternatives, ok := reader.booleanProjections(loop); ok {
 			if len(alternatives.values) == 1 {
 				return alternatives

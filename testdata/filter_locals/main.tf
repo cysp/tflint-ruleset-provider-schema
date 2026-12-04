@@ -32,3 +32,12 @@ output "shadow" {
 output "caught" {
   value = can(convert([for r in local.rows : r.v if r.keep], list(object({ disabled = optional(bool, false) }))))
 }
+
+output "captured" {
+  type = map(list(object({ disabled = optional(bool, false) })))
+  value = {
+    required = flatten([for outer in [{ v = local.bad }] : [for keep in [var.pick, !var.pick] : outer.v if keep]])
+    shadowed = flatten([for local in [{ v = local.bad }] : [for keep in [var.pick, !var.pick] : local.v if keep]])
+    optional = flatten([for outer in [{ v = local.bad }] : [for keep in [var.pick, false] : outer.v if keep]])
+  }
+}
