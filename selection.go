@@ -526,6 +526,8 @@ func (reader expressionReader) fixedCall(call *hclsyntax.FunctionCallExpr, name 
 		if len(call.Args) == binaryArity {
 			return reader.conversionResult(call)
 		}
+	case "anytrue", "alltrue":
+		return reader.booleanReduction(call, name == "anytrue")
 	case "contains":
 		if len(call.Args) == binaryArity {
 			return reader.containsResult(call.Args[0], call.Args[1])
