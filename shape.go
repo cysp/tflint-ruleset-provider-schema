@@ -236,9 +236,14 @@ func (reader expressionReader) authored(expr hcl.Expression) shape {
 
 func (reader expressionReader) authoredCall(call *hclsyntax.FunctionCallExpr) shape {
 	switch strings.TrimPrefix(call.Name, "core::") {
-	case "values":
+	case "values", "reverse", "one":
 		if !call.ExpandFinal && len(call.Args) == 1 {
-			return reader.alternative(call.Args[0]).filteredObject.shape(call.Range())
+			result := reader.functionAlternatives(call)
+			if result.sequence != nil {
+				return result.sequence.shape(call.Range())
+			}
+
+			return shapeFromValue(result.value(), call.Range())
 		}
 	case "concat":
 		return reader.concat(call)
@@ -456,12 +461,14 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 		return result
 	}
 
-	sequence := &sequenceAlternatives{}
+	sequence := orderedRows{}
 	guaranteed := true
 
 	for _, input := range inputs {
 		guaranteed = guaranteed && input.guaranteed
-		if !sequence.appendInput(input) {
+
+		sequence = sequence.appendInput(input)
+		if sequence == nil {
 			return result
 		}
 	}
@@ -470,53 +477,6 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 	result.sequence = sequence
 
 	return result
-}
-
-// Append only publicly reconstructed values. Once an operand's length varies,
-// later operands still contribute possible elements but cannot extend the prefix.
-func (sequence *sequenceAlternatives) appendInput(input alternativeResults) bool {
-	if inner := input.sequence; inner != nil {
-		sequence.elements = append(sequence.elements, inner.elements...)
-		if !sequence.partial {
-			sequence.prefix = append(sequence.prefix, inner.prefix...)
-		}
-
-		sequence.partial = sequence.partial || inner.partial
-
-		return true
-	}
-
-	var (
-		length int
-		varies bool
-	)
-
-	for i, value := range input.values {
-		if !knownCollection(value) {
-			return false
-		}
-
-		rows := value.AsValueSlice()
-
-		sequence.elements = append(sequence.elements, rows...)
-		if i == 0 {
-			length = len(rows)
-		} else {
-			varies = varies || len(rows) != length
-			length = min(length, len(rows))
-		}
-	}
-
-	if !sequence.partial {
-		for i := range length {
-			index := hcl.TraverseIndex{Key: cty.NumberIntVal(int64(i))}
-			sequence.prefix = append(sequence.prefix, input.traverse(hcl.Traversal{index}))
-		}
-	}
-
-	sequence.partial = sequence.partial || varies
-
-	return true
 }
 
 func (reader expressionReader) merge(call *hclsyntax.FunctionCallExpr) shape {

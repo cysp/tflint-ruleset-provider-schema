@@ -30,6 +30,7 @@ func testProtectedComposition(t *testing.T) {
 			{"protected_composition/prefix.tf:42,15-45", message},
 			{"protected_composition/prefix.tf:47,19-89", message},
 			{"protected_composition/values.tf:12,15-34", message},
+			{"protected_composition/values.tf:40,15-43", message},
 		}
 
 		if corrected {
@@ -84,6 +85,10 @@ func testProtectedComposition(t *testing.T) {
 
 				checkOutput(t, plan, "ranked_values", ranked)
 				checkOutput(t, plan, "ranked_first", ranked[0])
+				checkOutput(t, plan, "reverse_first", ranked[len(ranked)-1])
+				checkOutput(t, plan, "reverse_shifted", ranked[0])
+				checkOutput(t, plan, "one_optional", pick == "false")
+				checkOutput(t, plan, "reverse_invalid", pick == "false")
 				checkOutput(t, plan, "distinct_keys", pick == "false")
 				checkOutput(t, plan, "valid_rows", pick == "false")
 				checkOutput(t, plan, "tail_succeeds", pick == "false")

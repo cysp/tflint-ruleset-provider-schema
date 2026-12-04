@@ -5,6 +5,7 @@ package integration_test
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -42,6 +43,7 @@ func testRequiredElements(t *testing.T) {
 					providerWant = []finding{
 						{"required_elements/main.tf:54,12-56,24", message},
 						{"required_elements/object_values.tf:17,21-31", message},
+						{"required_elements/object_values.tf:40,21-40", message},
 					}
 					declaredWant = []finding{
 						{"required_elements/main.tf:25,11-49", message},
@@ -49,10 +51,12 @@ func testRequiredElements(t *testing.T) {
 						{"required_elements/main.tf:39,7-16", message},
 						{"required_elements/main.tf:70,11-108", message},
 						{"required_elements/object_values.tf:30,11-21", message},
+						{"required_elements/object_values.tf:49,11-30", message},
+						{"required_elements/object_values.tf:54,11-30", message},
 					}
 
 					if pick == "false" {
-						declaredWant = append(declaredWant, finding{"required_elements/main.tf:65,11-56", message})
+						declaredWant = append(declaredWant, finding{"required_elements/main.tf:65,11-56", message}, finding{"required_elements/object_values.tf:69,23-62", message})
 					}
 
 					if pick == "true" {
@@ -79,6 +83,8 @@ func testRequiredElements(t *testing.T) {
 
 func checkElementPlan(t *testing.T, plan tfjson.Plan, corrected, pick bool) {
 	t.Helper()
+	checkOutput(t, plan, "required_conversion", false)
+	checkOutput(t, plan, "optional_conversion", !pick)
 	checkOutput(t, plan, "second", corrected)
 	checkOutput(t, plan, "ranked_flag", corrected)
 
@@ -88,6 +94,23 @@ func checkElementPlan(t *testing.T, plan tfjson.Plan, corrected, pick bool) {
 	}
 
 	checkOutput(t, plan, "field_order", order)
+
+	reversed := []any{[]any{"second", strconv.FormatBool(corrected)}}
+	if pick {
+		reversed = append(reversed, []any{"first", "false"})
+	}
+
+	checkOutput(t, plan, "reversed_fields", reversed)
+
+	fields, ok := plan.PlannedValues.Outputs["ranked_rows"].Value.([]any)
+	if !ok {
+		t.Fatal("expected ranked_rows to contain a list")
+	}
+
+	reversedFields := slices.Clone(fields)
+	slices.Reverse(reversedFields)
+	checkOutput(t, plan, "reversed_rows", reversedFields)
+	checkOutput(t, plan, "fixed_after_reverse", reversedFields[0])
 	checkOutput(t, plan, "shifted_index", map[string]any{"disabled": corrected && !pick})
 
 	one := []any{map[string]any{"disabled": false}}
