@@ -41,6 +41,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("conversion failures", testConversionFailures)
 	t.Run("try fallback", testTryFallback)
 	t.Run("required elements", testRequiredElements)
+	t.Run("protected provider", testProtectedProvider)
 	t.Run("protected try results", testTryResults)
 	t.Run("provider iterator values", testProviderIteratorValues)
 	t.Run("module", testModule)
