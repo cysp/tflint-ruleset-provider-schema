@@ -105,9 +105,11 @@ func recoveredChildFindings(binding string, repaired bool) ([]finding, []finding
 			{file + "159,47-55", hint},
 			{file + "185,77-86", hint},
 			{file + "190,52-106", hint},
-		}), slices.Concat(provider, []finding{{file + "33,21-44", hint},
+		}), slices.Concat(provider, []finding{
+			{file + "33,21-44", hint},
 			{file + "133,5-31", hint},
-			{file + "134,11-47", hint}})
+			{file + "134,11-47", hint},
+		})
 }
 
 func checkRecoveredChildPlan(t *testing.T, root, binding, hidden string, repaired bool) {

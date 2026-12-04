@@ -812,7 +812,6 @@ func opaqueValue(input cty.Value) cty.Value {
 const bindingSteps = 2 // Terraform namespace and name.
 
 func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraversalExpr) alternativeResults {
-
 	ref := expr.Traversal
 	if len(ref) < bindingSteps {
 		return singleResult(cty.DynamicVal, false)
