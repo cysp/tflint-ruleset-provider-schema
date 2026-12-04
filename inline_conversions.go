@@ -396,7 +396,7 @@ func (walk *conversionWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 			}
 
 			target.checkDefaults(constantReader(walk.reader.files), sink)
-			target.check(walk.reader, sourceExpr{expr: expr.Args[0], use: walk.use}, sink)
+			target.check(walk.reader, sourceExpr{expr: expr.Args[0], use: walk.use}, explicitConversion, sink)
 		}
 	case *hclsyntax.BinaryOpExpr:
 		if walk.reader.shortCircuits(expr) {

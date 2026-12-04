@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"math/big"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -84,15 +85,19 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 
 // try returns the first successful argument. A protected input can change
 // which arguments fail, so only public evidence can exclude an alternative.
-func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) alternativeResults {
+func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) (alternativeResults, int) {
 	var results alternativeResults
 
-	for _, arg := range call.Args {
+	for i, arg := range call.Args {
 		if reader.evaluationEvidence(arg) == evaluationError {
 			continue
 		}
 
 		arm := reader.alternative(arg)
+		if arm.guaranteed && len(results.values) == 0 {
+			return arm, i
+		}
+
 		results.values = append(results.values, arm.values...)
 
 		if arm.guaranteed {
@@ -102,7 +107,7 @@ func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) alte
 		}
 	}
 
-	return results
+	return results, -1
 }
 
 // values contains the public evidence for each possible result. guaranteed
@@ -110,6 +115,13 @@ func (reader expressionReader) tryResults(call *hclsyntax.FunctionCallExpr) alte
 type alternativeResults struct {
 	values     []cty.Value
 	guaranteed bool
+	// For a sequence of uncertain length, these values cover every element
+	// that can occur. A dynamic type here denotes a tuple of unknown length.
+	// A homogeneous list retains its type in values.
+	possibleElements []cty.Value
+	// Only children that a single cty value cannot represent need this table.
+	// Object constructors use attribute names and tuples use decimal indexes.
+	children map[string]alternativeResults
 }
 
 func singleResult(value cty.Value, guaranteed bool) alternativeResults {
@@ -127,12 +139,21 @@ func (results alternativeResults) value() cty.Value {
 }
 
 func (reader expressionReader) protectedTry(call *hclsyntax.FunctionCallExpr) shape {
-	results := reader.tryResults(call)
+	results, only := reader.tryResults(call)
 	if !results.guaranteed {
 		return shape{restricted: true}
 	}
 
 	span := call.Range()
+
+	if only >= 0 && results.possibleElements != nil {
+		source := reader.inspect(call.Args[only])
+		source.use = &span
+		source.restricted = true
+
+		return source
+	}
+
 	choices := make([]sourceExpr, 0, len(results.values))
 
 	for _, value := range results.values {
@@ -184,31 +205,13 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 
 	pairs, diags := hcl.ExprMap(expr)
 	if !diags.HasErrors() {
-		members := make(map[string]cty.Value, len(pairs))
-		guaranteed := true
-
-		for _, pair := range pairs {
-			name, ok := reader.objectKey(pair.Key)
-			if !ok {
-				return singleResult(cty.DynamicVal, false)
-			}
-
-			child := reader.alternative(pair.Value)
-			if len(child.values) == 0 {
-				return child
-			}
-
-			members[name] = child.value()
-			guaranteed = guaranteed && child.guaranteed
-		}
-
-		return singleResult(cty.ObjectVal(members), guaranteed)
+		return reader.objectAlternatives(pairs)
 	}
 
 	list, diags := hcl.ExprList(expr)
 	if !diags.HasErrors() {
 		elements := make([]cty.Value, len(list))
-		guaranteed := true
+		result := alternativeResults{guaranteed: true}
 
 		for i, elem := range list {
 			child := reader.alternative(elem)
@@ -216,11 +219,12 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 				return child
 			}
 
-			elements[i] = child.value()
-			guaranteed = guaranteed && child.guaranteed
+			elements[i] = recordConstructorChild(&result, strconv.Itoa(i), child)
 		}
 
-		return singleResult(cty.TupleVal(elements), guaranteed)
+		result.values = []cty.Value{cty.TupleVal(elements)}
+
+		return result
 	}
 
 	if call, ok := expr.(*hclsyntax.FunctionCallExpr); ok {
@@ -228,6 +232,46 @@ func (reader expressionReader) reconstructAlternative(expr hcl.Expression) alter
 	}
 
 	return singleResult(cty.DynamicVal, false)
+}
+
+func (reader expressionReader) objectAlternatives(pairs []hcl.KeyValuePair) alternativeResults {
+	members := make(map[string]cty.Value, len(pairs))
+	result := alternativeResults{guaranteed: true}
+
+	for _, pair := range pairs {
+		name, ok := reader.objectKey(pair.Key)
+		if !ok {
+			return singleResult(cty.DynamicVal, false)
+		}
+
+		child := reader.alternative(pair.Value)
+		if len(child.values) == 0 {
+			return child
+		}
+
+		members[name] = recordConstructorChild(&result, name, child)
+	}
+
+	result.values = []cty.Value{cty.ObjectVal(members)}
+
+	return result
+}
+
+func recordConstructorChild(results *alternativeResults, key string, child alternativeResults) cty.Value {
+	results.guaranteed = results.guaranteed && child.guaranteed
+
+	if len(child.values) > 1 || child.possibleElements != nil || len(child.children) > 0 {
+		if results.children == nil {
+			results.children = map[string]alternativeResults{}
+		}
+
+		results.children[key] = child
+	} else {
+		// A later object key wins even when its value needs no extra evidence.
+		delete(results.children, key)
+	}
+
+	return child.value()
 }
 
 func (reader expressionReader) indexAlternatives(expr *hclsyntax.IndexExpr) alternativeResults {
@@ -263,19 +307,15 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	}
 
 	switch name {
+	case "concat":
+		return reader.concatAlternatives(call.Args)
 	case "try":
-		return reader.tryResults(call)
+		results, _ := reader.tryResults(call)
+
+		return results
 	case "sensitive":
 		if len(call.Args) == 1 {
-			// Marking a successful argument cannot fail. Its contents stay opaque.
-			arg := reader.alternative(call.Args[0])
-			if len(arg.values) == 0 {
-				return arg
-			}
-
-			opaque := cty.UnknownVal(arg.value().Type()).Mark(marks.Sensitive)
-
-			return singleResult(opaque, arg.guaranteed)
+			return reader.sensitiveAlternative(call.Args[0])
 		}
 	case "tomap":
 		if len(call.Args) == 1 {
@@ -327,6 +367,50 @@ func (reader expressionReader) collectionCall(call *hclsyntax.FunctionCallExpr, 
 	return singleResult(value, guaranteed)
 }
 
+func (reader expressionReader) variableDeclaration(ref hcl.Traversal) cty.Value {
+	if len(ref) >= 2 && ref.RootName() == "var" {
+		if attr, ok := ref[1].(hcl.TraverseAttr); ok {
+			return reader.variables[attr.Name]
+		}
+	}
+
+	return cty.NilVal
+}
+
+// Carry the declaration's public type and non-nullness across sensitive(var.x).
+// The concrete payload, including its nullness, stays private.
+func (reader expressionReader) sensitiveAlternative(expr hcl.Expression) alternativeResults {
+	arg := reader.alternative(expr)
+	if len(arg.values) == 0 {
+		return arg
+	}
+
+	input := arg.value()
+
+	ref, diags := hcl.AbsTraversalForExpr(expr)
+	if !diags.HasErrors() && len(ref) == 2 {
+		if declared := reader.variableDeclaration(ref); declared != cty.NilVal {
+			input = declared
+			arg.guaranteed = true
+		}
+	}
+
+	return singleResult(opaqueValue(input).Mark(marks.Sensitive), arg.guaranteed)
+}
+
+// Only an abstract refinement can establish non-nullness here. A known marked
+// value, including a marked null, carries no public evidence about its payload.
+func opaqueValue(input cty.Value) cty.Value {
+	unmarked, _ := input.Unmark()
+
+	opaque := cty.UnknownVal(input.Type())
+	if !unmarked.IsKnown() && unmarked.Range().DefinitelyNotNull() {
+		return opaque.RefineNotNull()
+	}
+
+	return opaque
+}
+
 func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraversalExpr) alternativeResults {
 	const bindingSteps = 2 // Terraform namespace and name.
 
@@ -342,7 +426,7 @@ func (reader expressionReader) referenceAlternatives(expr *hclsyntax.ScopeTraver
 
 	if ref.RootName() == "var" && len(ref) == bindingSteps {
 		input, declared := reader.variables[name.Name]
-		if _, bound := reader.value(expr); bound && declared {
+		if declared {
 			// Reading a declared input succeeds independently of its contents.
 			return singleResult(input.Mark(marks.Sensitive), true)
 		}
@@ -374,6 +458,17 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 		return results
 	}
 
+	if len(results.children) > 0 {
+		if key, ok := constructorKey(results.value().Type(), steps[0]); ok {
+			if child, found := results.children[key]; found {
+				// Terraform evaluates every sibling before selecting this member.
+				child.guaranteed = child.guaranteed && results.guaranteed
+
+				return child.traverse(steps[1:])
+			}
+		}
+	}
+
 	selected := alternativeResults{guaranteed: results.guaranteed}
 
 	for _, value := range results.values {
@@ -386,6 +481,33 @@ func (results alternativeResults) traverse(steps hcl.Traversal) alternativeResul
 	}
 
 	return selected
+}
+
+func constructorKey(typ cty.Type, step hcl.Traverser) (string, bool) {
+	switch key := step.(type) {
+	case hcl.TraverseAttr:
+		return cty.NormalizeString(key.Name), typ.IsObjectType()
+	case hcl.TraverseIndex:
+		want := cty.String
+		if typ.IsTupleType() {
+			want = cty.Number
+		}
+
+		value, err := convert.Convert(key.Key, want)
+		if err != nil || !value.IsKnown() || value.IsNull() || value.IsMarked() {
+			return "", false
+		}
+
+		if typ.IsTupleType() {
+			index, accuracy := value.AsBigFloat().Int64()
+
+			return strconv.FormatInt(index, 10), accuracy == big.Exact
+		}
+
+		return value.AsString(), true
+	}
+
+	return "", false
 }
 
 func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.Range) shape {
@@ -443,13 +565,35 @@ func (reader expressionReader) selectKey(source shape, key cty.Value, span hcl.R
 	return reader.read(source.child(source.elements[index]))
 }
 
+// The Boolean can remain unknown after its public type and non-nullness
+// establish that it is a valid guard. A marked payload never selects an arm.
+func (results alternativeResults) boolean() (cty.Value, bool) {
+	value := results.value()
+	if !results.guaranteed {
+		return cty.DynamicVal, false
+	}
+
+	if value.IsMarked() {
+		if value.Type() != cty.Bool {
+			return cty.DynamicVal, false
+		}
+
+		return opaqueValue(value), true
+	}
+
+	condition, err := convert.Convert(value, cty.Bool)
+	if err != nil || condition.IsNull() || !condition.IsKnown() && value.Type() != cty.Bool {
+		return cty.DynamicVal, false
+	}
+
+	return condition, true
+}
+
 // HCL unifies the result types before selecting a branch. An opaque arm
 // cannot establish what coercion HCL would apply to its sibling.
 func (reader expressionReader) conditionalAlternatives(expr *hclsyntax.ConditionalExpr) alternativeResults {
-	guard := reader.alternative(expr.Condition)
-	condition, err := convert.Convert(guard.value(), cty.Bool)
-
-	if !guard.guaranteed || err != nil || !condition.IsKnown() || condition.IsNull() || condition.IsMarked() {
+	condition, valid := reader.alternative(expr.Condition).boolean()
+	if !valid {
 		return singleResult(cty.DynamicVal, false)
 	}
 
@@ -463,20 +607,29 @@ func (reader expressionReader) conditionalAlternatives(expr *hclsyntax.Condition
 		}
 	}
 
-	selected := left
-	if !condition.True() {
-		selected = right
+	results := alternativeResults{guaranteed: condition.Range().DefinitelyNotNull()}
+	for _, branch := range []bool{true, false} {
+		if condition.IsKnown() && condition.True() != branch {
+			continue
+		}
+
+		value, diags := conditionalValue(cty.BoolVal(branch), left.value(), right.value())
+		if diags.HasErrors() {
+			return singleResult(cty.DynamicVal, false)
+		}
+
+		selected := left
+		if !branch {
+			selected = right
+		}
+
+		sourceType := selected.value().Type()
+		certain := value.IsWhollyKnown() || sourceType.Equals(value.Type()) || convert.GetConversion(sourceType, value.Type()) != nil
+		results.guaranteed = results.guaranteed && certain
+		results.values = append(results.values, value)
 	}
 
-	value, diags := conditionalValue(condition, left.value(), right.value())
-	if diags.HasErrors() {
-		return singleResult(cty.DynamicVal, false)
-	}
-
-	sourceType := selected.value().Type()
-	certain := value.IsWhollyKnown() || sourceType.Equals(value.Type()) || convert.GetConversion(sourceType, value.Type()) != nil
-
-	return singleResult(value, certain)
+	return results
 }
 
 func conditionalValue(condition, left, right cty.Value) (cty.Value, hcl.Diagnostics) {
@@ -491,7 +644,17 @@ func conditionalValue(condition, left, right cty.Value) (cty.Value, hcl.Diagnost
 
 func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shape {
 	condition, ok := reader.selectorValue(expr.Condition)
-	if !ok || condition == cty.NilVal || condition.IsNull() {
+	if !ok || condition == cty.NilVal {
+		return shape{}
+	}
+
+	// Neither the value nor the nullness of a protected guard identifies an
+	// arm. Both can supply evidence at a mandatory conversion boundary.
+	if condition.IsMarked() {
+		condition = cty.UnknownVal(cty.Bool).Mark(marks.Sensitive)
+	}
+
+	if condition.IsNull() {
 		return shape{}
 	}
 

@@ -111,6 +111,10 @@ func (refs iteratorReferences) usedBy(expr hcl.Expression) bool {
 }
 
 func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool) {
+	return reader.localInputProtection(expr, map[string]bool{})
+}
+
+func (reader expressionReader) localInputProtection(expr hcl.Expression, seen map[string]bool) (bool, bool) {
 	var marked, unavailable bool
 
 	if node, ok := expr.(hclsyntax.Node); ok {
@@ -128,9 +132,22 @@ func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool)
 	}
 
 	for _, ref := range expr.Variables() {
+		if input := reader.variableDeclaration(ref); input != cty.NilVal && input.IsMarked() {
+			return true, false
+		}
+
 		value, ok := reader.value(&hclsyntax.ScopeTraversalExpr{Traversal: ref, SrcRange: ref.SourceRange()})
 		if ok && value.ContainsMarked() {
 			return true, false
+		}
+
+		// A partial host value may lose the declaration's mark through a local.
+		if !ok || !value.IsKnown() {
+			if local := reader.unvisitedLocal(ref, seen); local != nil {
+				if marked, _ := reader.inModule().localInputProtection(local.Expr, seen); marked {
+					return true, false
+				}
+			}
 		}
 
 		unavailable = unavailable || !ok && !reader.publicTraversalError(ref)
@@ -140,16 +157,22 @@ func (reader expressionReader) inputProtection(expr hcl.Expression) (bool, bool)
 }
 
 func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool) bool {
+	local := reader.unvisitedLocal(ref, seen)
+
+	return local != nil && reader.inModule().protectedLocalLookup(local.Expr, seen)
+}
+
+func (reader expressionReader) unvisitedLocal(ref hcl.Traversal, seen map[string]bool) *hcl.Attribute {
 	if len(ref) < 2 || ref.RootName() != "local" {
-		return false
+		return nil
 	}
 
 	name, ok := ref[1].(hcl.TraverseAttr)
 	if !ok || seen[name.Name] || reader.locals[name.Name] == nil {
-		return false
+		return nil
 	}
 
 	seen[name.Name] = true
 
-	return reader.inModule().protectedLocalLookup(reader.locals[name.Name].Expr, seen)
+	return reader.locals[name.Name]
 }

@@ -235,6 +235,19 @@ be compatible with the declared type. For example, a protected string
 whose contents determine whether it converts to a number can leave a
 conversion unchecked.
 
+For a list or set whose length depends on a sensitive input, a finding
+needs a row present for either choice and evidence that every possible row
+converts to the element type. An optional row with an invalid field can
+therefore suppress a warning on a different, unconditional row. A public
+attribute name or fixed tuple index can select these rows through a local.
+
+For an explicit `convert` with protected inputs, the rule also checks that
+evaluating its operand succeeds for every choice. A nullable Boolean used
+as a condition can fail before conversion, and `can` or `try` can catch
+that failure. A variable
+declared `nullable = false` supplies the non-null guarantee even when
+wrapped in `sensitive`. [Protected-length fixture](testdata/protected_length/main.tf)
+
 Some functions, such as `uuid()`, produce their value at apply time. A
 literal key beside `uuid()` can still be checked. When an operand combines
 that call with another operation, such as `tonumber(var.text) + length(uuid())`,

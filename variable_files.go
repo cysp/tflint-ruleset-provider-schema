@@ -80,7 +80,7 @@ func (decls languageDeclarations) checkAssignments(root, dir string, configured 
 			if variable := decls.variables[name]; variable != nil {
 				raw, diags := attr.Expr.Value(nil)
 				if !diags.HasErrors() {
-					variable.target.check(reader, sourceExpr{expr: attr.Expr, bound: raw}, report)
+					variable.target.check(reader, sourceExpr{expr: attr.Expr, bound: raw}, declaredConversion, report)
 				}
 			}
 		}
