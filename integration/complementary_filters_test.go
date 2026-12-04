@@ -64,7 +64,27 @@ func testComplementaryFilters(t *testing.T) {
 					checkOutput(t, plan, "managed", []any{repaired})
 					checkOutput(t, plan, "selected", []any{bad})
 					checkOutput(t, plan, "by_position", bad)
+					order := []any{good, bad}
+					ids := []any{[]any{"z", true}, []any{"m", repaired}}
+					copies := []any{bad}
+
+					sole := bad
+					if binding.pick == "true" {
+						order = []any{bad, good}
+						ids = []any{[]any{"m", repaired}, []any{"z", true}}
+
+						copies = append(copies, bad)
+						sole = good
+					}
+
+					checkOutput(t, plan, "managed_order", ids)
+					checkOutput(t, plan, "moved", order)
+					checkOutput(t, plan, "first", order[0])
+					checkOutput(t, plan, "copies", copies)
+					checkOutput(t, plan, "sole_copy", sole)
 					checkOutput(t, plan, "caught", binding.nullable != "null")
+					checkOutput(t, plan, "caught_order", binding.nullable != "null")
+					checkOutput(t, plan, "incompatible", binding.pick == "false")
 
 					byKey := []any{}
 					if binding.nullable != "null" {
@@ -99,14 +119,89 @@ func filterFindings(repaired bool, pick, nullable string) ([]finding, []finding)
 		hint = `"` + statusTypo + `". Did you mean "disabled"?`
 	)
 
-	outputs := []finding{{path + "43,11-25", hint}, {path + "48,11-79", hint}}
-	if pick == "true" {
-		outputs = append(outputs, finding{path + "53,96-99", hint})
+	outputs := []finding{{path + "43,11-25", hint}, {path + "48,11-79", hint}, {path + "97,11-25", hint}, {path + "107,11-23", hint}}
+
+	switch pick {
+	case "true":
+		outputs = append(outputs, finding{path + "53,96-99", hint}, finding{path + "102,11-28", hint})
+	case "false":
+		outputs = append(outputs, finding{path + "112,11-43", hint}, finding{path + "127,7-10", hint})
 	}
 
 	if nullable == "true" || nullable == "false" {
-		outputs = append(outputs, finding{path + "57,117-120", hint}, finding{path + "68,60-69", hint}, finding{path + "73,37-46", hint})
+		outputs = append(outputs, finding{path + "57,117-120", hint}, finding{path + "68,60-69", hint}, finding{path + "73,37-46", hint}, finding{path + "120,7-10", hint})
 	}
 
-	return []finding{{path + "36,21-35", hint}}, outputs
+	return []finding{{path + "36,21-35", hint}, {path + "90,21-35", hint}}, outputs
+}
+
+func testFilterLocals(t *testing.T) {
+	t.Helper()
+	root := fixture(t, "filter_locals")
+	enableConversions(t, root, "")
+
+	const hint = `"` + statusTypo + `". Did you mean "disabled"?`
+
+	path := filepath.Join(root, "main.tf")
+
+	for _, repaired := range []bool{false, true} {
+		if repaired {
+			write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), statusTypo, "disabled")))
+		}
+
+		for _, pick := range []string{"", "true", "false", "null"} {
+			vars := ""
+			if pick != "" {
+				vars = "pick = " + pick
+			}
+
+			write(t, filepath.Join(root, "binding.auto.tfvars"), []byte(vars))
+
+			var want []finding
+			if !repaired && pick != "null" {
+				want = []finding{{"filter_locals/main.tf:14,97-100", hint}, {"filter_locals/main.tf:19,97-100", hint}, {"filter_locals/main.tf:24,34-37", hint}}
+				if pick == "" {
+					want = append(want, finding{"filter_locals/main.tf:29,29-66", hint})
+				} else {
+					want = append(want, finding{"filter_locals/main.tf:29,52-55", hint}, finding{"filter_locals/main.tf:33,46-49", hint})
+				}
+			}
+
+			checkFindings(t, root, conversionRule, "warning", "The declared object type", want)
+
+			switch pick {
+			case "null":
+				// The hoisted negation is a module dependency outside the caught call.
+				out := run(t, root, 1, "terraform", "plan", "-input=false", "-refresh=false", "-json")
+				if !strings.Contains(string(out), "argument must not be null") {
+					t.Fatalf("expected the null negation to fail: %s", out)
+				}
+			case "true", "false":
+				plan := terraformPlan(t, root)
+
+				rows := []any{map[string]any{"disabled": repaired}}
+				for _, output := range []string{"inline", "hoisted_guard", "hoisted_rows"} {
+					checkOutput(t, plan, output, rows)
+				}
+
+				checkOutput(t, plan, "shadow", []any{rows})
+				checkOutput(t, plan, "caught", true)
+			}
+		}
+	}
+
+	// A cyclic dependency is missing evidence, including when a public
+	// Boolean has already been encountered while building the context.
+	write(t, filepath.Join(root, "binding.auto.tfvars"), nil)
+	write(t, path, []byte(`variable "pick" { type=bool }
+locals {
+  a=local.b
+  b=local.a
+}
+output "value" {
+  type=list(object({disabled=optional(bool,false)}))
+  value=[for k in [var.pick,!var.pick,local.a] : {surplus=true} if k]
+}
+`))
+	checkFindings(t, root, conversionRule, "warning", "The declared object type", nil)
 }

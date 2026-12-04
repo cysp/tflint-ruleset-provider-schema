@@ -72,3 +72,57 @@ output "nullable_match" {
   type  = list(object({ id = string, name = string, type = string, localized = bool, required = bool, disabled = optional(bool, false) }))
   value = [for k in [true, false] : local.bad if k == var.nullable]
 }
+
+locals {
+  permuted = [for r in [
+    { v = local.bad, keep = var.pick }, { v = local.ok, keep = true }, { v = local.bad, keep = !var.pick }
+  ] : r.v if r.keep]
+  copies = [for guard in [true, false, true] : local.bad if guard == var.pick]
+}
+
+resource "contentful_content_type" "permuted" {
+  space_id        = "example"
+  environment_id  = "test"
+  content_type_id = "permuted"
+  name            = "Permuted"
+  description     = ""
+  display_field   = "m"
+  fields          = local.permuted
+}
+
+output "managed_order" { value = [for f in contentful_content_type.permuted.fields : [f.id, f.disabled]] }
+
+output "moved" {
+  type  = list(object({ id = string, name = string, type = string, localized = bool, required = bool, disabled = optional(bool, false) }))
+  value = local.permuted
+}
+
+output "first" {
+  type  = object({ id = string, name = string, type = string, localized = bool, required = bool, disabled = optional(bool, false) })
+  value = local.permuted[0]
+}
+
+output "copies" {
+  type  = list(object({ id = string, name = string, type = string, localized = bool, required = bool, disabled = optional(bool, false) }))
+  value = local.copies
+}
+
+output "sole_copy" {
+  type  = object({ id = string, name = string, type = string, localized = bool, required = bool, disabled = optional(bool, false) })
+  value = try(one(local.copies), local.ok)
+}
+
+output "caught_order" {
+  value = can(convert([for r in [
+    { v = { disbaled = true }, keep = var.nullable },
+    { v = { disabled = true }, keep = true },
+    { v = { disbaled = true }, keep = !var.nullable }
+  ] : r.v if r.keep], list(object({ disabled = optional(bool, false) }))))
+}
+
+output "incompatible" {
+  value = can(convert([for r in [
+    { v = { disbaled = true }, keep = true },
+    { v = { disabled = "invalid" }, keep = var.pick }
+  ] : r.v if r.keep], list(object({ disabled = optional(bool, false) }))))
+}

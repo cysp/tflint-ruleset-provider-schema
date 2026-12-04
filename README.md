@@ -129,8 +129,12 @@ For a comprehension, the rule checks the body of each element it can establish
 survives the filter. For a filter that depends on one unbound public Boolean,
 the complete projected value can also establish the result. For example,
 guards `var.pick` and `!var.pick` can select the same row under either
-binding. This check uses locally evaluable expressions, accounts for null
-when permitted, and places a shared finding at the comprehension or its use.
+binding. A list or set can also lose a key from a row that moves between
+positions. The projected tuples determine which rows survive each successful
+binding. A fixed index still needs evidence for its own position. Local
+definitions use module scope even inside an iterator named `var` or `local`.
+The check uses locally evaluable expressions, accounts for null when permitted,
+and places a shared finding at the comprehension or its use.
 [Complementary filter fixture](testdata/contentful/complementary_filters/main.tf)
 
 The rule follows nested `merge` calls in the comprehension body. If only
