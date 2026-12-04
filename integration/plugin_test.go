@@ -43,6 +43,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("try fallback", testTryFallback)
 	t.Run("collection projections", testCollectionProjections)
 	t.Run("shared fallbacks", testSharedFallbacks)
+	t.Run("complementary filters", testComplementaryFilters)
 	t.Run("string sets", testStringSets)
 	t.Run("folded guards", testFoldedGuards)
 	t.Run("nullable choices", testNullableChoices)

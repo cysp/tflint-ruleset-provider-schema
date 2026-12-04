@@ -119,7 +119,14 @@ value. Correcting a discarded key can change the number of distinct elements
 in a Terraform set. [List and set fixture](testdata/contentful/required_elements/main.tf)
 
 For a comprehension, the rule checks the body of each element it can establish
-survives the filter. It follows nested `merge` calls in that body. If only
+survives the filter. For a filter that depends on one unbound public Boolean,
+the complete projected value can also establish the result. For example,
+guards `var.pick` and `!var.pick` can select the same row under either
+binding. This check uses locally evaluable expressions, accounts for null
+when permitted, and places a shared finding at the comprehension or its use.
+[Complementary filter fixture](testdata/contentful/complementary_filters/main.tf)
+
+The rule follows nested `merge` calls in the comprehension body. If only
 TFLint can evaluate the filter, the result can establish that an element exists
 while leaving its original iterator value unknown.
 
