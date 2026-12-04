@@ -46,6 +46,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("complementary filters", testComplementaryFilters)
 	t.Run("string sets", testStringSets)
 	t.Run("finite set expressions", testFiniteSetExpressions)
+	t.Run("deferred collections", testDeferredCollections)
 	t.Run("folded guards", testFoldedGuards)
 	t.Run("nullable choices", testNullableChoices)
 	t.Run("required elements", testRequiredElements)
