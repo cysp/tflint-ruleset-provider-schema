@@ -24,6 +24,16 @@ func (source sourceExpr) value(reader expressionReader) (cty.Value, bool) {
 }
 
 func (reader expressionReader) value(expr hcl.Expression) (cty.Value, bool) {
+	if !reader.checkingHost && reader.foldedRecovery(expr) {
+		return cty.DynamicVal, true
+	}
+
+	return reader.hostValue(expr)
+}
+
+// The observed host value can describe just one reachable try arm. A caller
+// consuming it directly must establish which independent part it can use.
+func (reader expressionReader) hostValue(expr hcl.Expression) (cty.Value, bool) {
 	switch literal := expr.(type) {
 	case evaluatedExpr, *possibleValues, *generatedGroup, *recoveredChild:
 		value, _ := literal.Value(nil)

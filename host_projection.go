@@ -11,14 +11,14 @@ import (
 // Only reuse an output attributable to a fixed input. A folded try on another
 // row can change that row's filter or body without changing this iteration.
 func (reader expressionReader) stableHostRows(loop *hclsyntax.ForExpr, rows orderedRows) map[int]cty.Value {
-	source, ok := reader.value(loop.CollExpr)
+	source, ok := reader.hostValue(loop.CollExpr)
 	if !ok || !knownCollection(source) || !source.Type().IsTupleType() && !source.Type().IsListType() ||
 		len(rows) != source.LengthInt() || source.ContainsMarked() ||
 		slices.ContainsFunc(rows, func(row collectionRow) bool { return !row.required || row.unordered }) {
 		return nil
 	}
 
-	host, ok := reader.value(loop)
+	host, ok := reader.hostValue(loop)
 	if !ok || !knownCollection(host) || host.ContainsMarked() || !reader.stableIterationExpressions(loop) {
 		return nil
 	}

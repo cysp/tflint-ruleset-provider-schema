@@ -23,6 +23,7 @@ type evaluationScope struct {
 	module               func(hcl.Expression) (cty.Value, bool)
 	files                map[string]*hcl.File
 	deferredLocals       map[string]bool
+	foldedLocals         map[string]localRecovery
 	locals               hcl.Attributes
 	variables            map[string]cty.Value
 	iterators            map[string]cty.Value
@@ -65,6 +66,7 @@ func moduleScope(runner tflint.Runner, mod module) evaluationScope {
 		locals:         mod.locals,
 		variables:      mod.variables,
 		deferredLocals: map[string]bool{},
+		foldedLocals:   map[string]localRecovery{},
 	}
 }
 
