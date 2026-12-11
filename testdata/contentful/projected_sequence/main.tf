@@ -125,3 +125,8 @@ output "nested" {
   type  = object({ id = string, disabled = optional(bool, false) })
   value = jsonencode([for id in local.ordered : { exact = local.exact } if id == "status"]) == jsonencode([{ exact = ["status"] }]) ? local.bad : local.good
 }
+
+output "more_than_one" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = length([for id in local.ids : id]) > 1 ? local.bad : local.good
+}

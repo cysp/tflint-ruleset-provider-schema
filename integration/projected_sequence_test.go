@@ -88,7 +88,7 @@ func projectedFindings(byline string, repaired bool) ([]finding, []finding) {
 		spans = append(spans, "59,25-34", "60,25-34", "63,109-118")
 		managedSpans = append(managedSpans, "100,21-93")
 	case "true":
-		spans = append(spans, "55,35-44", "56,45-54", "57,60-69")
+		spans = append(spans, "55,35-44", "56,45-54", "57,60-69", "131,52-61")
 	}
 
 	outputs := make([]finding, 0, len(spans))
@@ -115,6 +115,7 @@ func checkProjectedPlan(t *testing.T, plan tfjson.Plan, byline, private, repaire
 		optional, caughtRow = bad, good
 	}
 
+	checkOutput(t, plan, "more_than_one", optional)
 	checkOutput(t, plan, "encoded", bad)
 	checkOutput(t, plan, "nested", bad)
 
