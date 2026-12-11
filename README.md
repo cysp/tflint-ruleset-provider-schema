@@ -152,8 +152,9 @@ functions. Independently authored keys can still be checked.
 For repeated resources and dynamic blocks, a finding needs at least one
 instance that would lose the key. Zero instances produce no finding. An unknown
 repetition count can prevent the rule from establishing that an instance exists.
-For a resource or module call, a concrete public Boolean binding that makes
-the entire declaration empty can also establish that its body is optional.
+For a resource or module call, a concrete public Boolean binding that
+produces a smaller count can establish that later indexes are optional. A
+zero count or empty `for_each` collection makes the entire declaration optional.
 The check evaluates the repetition expression, including the collection passed
 to a count of the form `length(...)`. It includes null for nullable inputs.
 It defers this proof in roots with custom variable validations, which may

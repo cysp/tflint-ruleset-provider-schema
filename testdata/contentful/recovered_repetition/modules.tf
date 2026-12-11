@@ -49,6 +49,14 @@ output "declared" {
       module.fixed,
       module.always_bad,
       module.sometimes_bad,
+      module.suffix,
     ] : [for instance in instances : [instance.row.id, instance.row.disabled]]
   ]
+}
+
+module "suffix" {
+  source = "./child"
+  count  = try([2][var.q ? 0 : 0], 1)
+
+  row = count.index == 1 ? local.bad : local.placeholder
 }

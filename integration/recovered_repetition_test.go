@@ -52,10 +52,10 @@ func testRecoveredRepetition(t *testing.T) {
 					bad, anchor := []any{"bad", repaired}, []any{"anchor", true}
 					row := []any{bad}
 
-					// Count, map, count prefix, fixed key, then the two predicates.
-					want := []any{row, row, []any{bad, anchor}, []any{anchor, bad}, row, row}
+					// Count, map, count prefix, fixed key, both predicates and count suffix.
+					want := []any{row, row, []any{bad, anchor}, []any{anchor, bad}, row, row, []any{anchor, bad}}
 					if binding == "null" {
-						want = []any{[]any{}, []any{}, row, row, row, []any{[]any{"ok", true}}}
+						want = []any{[]any{}, []any{}, row, row, row, []any{[]any{"ok", true}}, []any{anchor}}
 					}
 
 					checkOutput(t, plan, "managed", want)
@@ -119,8 +119,8 @@ func repetitionFindings(binding string, repaired bool) ([]finding, []finding) {
 	}
 
 	if binding == "true" || binding == "false" {
-		resource = append(resource, finding{field + "10,54-63", hint}, finding{field + "22,54-63", hint})
-		module = append(module, finding{arg + "5,9-18", hint}, finding{arg + "12,9-18", hint})
+		resource = append(resource, finding{field + "10,54-63", hint}, finding{field + "22,54-63", hint}, finding{field + "96,21-110", hint})
+		module = append(module, finding{arg + "5,9-18", hint}, finding{arg + "12,9-18", hint}, finding{arg + "61,28-37", hint})
 	}
 
 	return resource, module
