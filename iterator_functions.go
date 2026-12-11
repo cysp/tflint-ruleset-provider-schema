@@ -38,6 +38,7 @@ func newIteratorFunctions() map[string]function.Function {
 		"format":     portableStringFunction(stdlib.FormatFunc),
 		"indent":     stdlib.IndentFunc,
 		"join":       stdlib.JoinFunc,
+		"jsondecode": stdlib.JSONDecodeFunc,
 		"lookup":     lookup,
 		"lower":      portableStringFunction(stdlib.LowerFunc),
 		"split":      stdlib.SplitFunc,

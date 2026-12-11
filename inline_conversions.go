@@ -161,7 +161,7 @@ func (field inlineField) hasConversion(reader expressionReader) bool {
 		return containsConvertCall(body)
 	}
 
-	for _, parts := range fieldsInBody(field.block.Body) {
+	for _, parts := range fieldsInBody(field.block.Body, true) {
 		for _, part := range parts {
 			if part.hasConversion(reader) {
 				return true
@@ -195,7 +195,7 @@ func containsConvertCall(node hclsyntax.Node) bool {
 	return found
 }
 
-func fieldsInBody(body hcl.Body) map[string][]inlineField {
+func attributeFields(body hcl.Body) map[string][]inlineField {
 	current := map[string][]inlineField{}
 
 	attrs, _ := body.JustAttributes()
@@ -203,16 +203,24 @@ func fieldsInBody(body hcl.Body) map[string][]inlineField {
 		current[name] = []inlineField{{expr: attr.Expr}}
 	}
 
+	return current
+}
+
+// Terraform modules accept an argument named dynamic. Only interpret a JSON
+// property of that name as a generated block in bodies that allow them.
+func fieldsInBody(body hcl.Body, dynamicBlocks bool) map[string][]inlineField {
+	current := attributeFields(body)
+
 	if native, ok := body.(*hclsyntax.Body); ok {
 		for _, block := range native.Blocks {
 			name := block.Type
-			if name == "dynamic" && len(block.Labels) == 1 {
+			if dynamicBlocks && name == "dynamic" && len(block.Labels) == 1 {
 				name = block.Labels[0]
 			}
 
 			current[name] = append(current[name], inlineField{block: block.AsHCLBlock()})
 		}
-	} else if _, exists := current["dynamic"]; exists {
+	} else if _, exists := current["dynamic"]; dynamicBlocks && exists {
 		content, _, _ := body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "dynamic", LabelNames: []string{"type"}}}})
 
 		delete(current, "dynamic")
@@ -230,33 +238,45 @@ func effectiveInlineFields(layers hcl.Blocks) map[string][]inlineField {
 	fields := map[string][]inlineField{}
 
 	for _, layer := range layers {
-		current := fieldsInBody(layer.Body)
+		current := fieldsInBody(layer.Body, layer.Type != "module")
 		switch layer.Type {
-		case "resource", "data", "ephemeral":
-			if _, escaped := current["_"]; escaped {
-				content, _, _ := layer.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "_"}}})
-
-				delete(current, "_")
-
-				for _, block := range content.Blocks {
-					for name, parts := range fieldsInBody(block.Body) {
-						// Escaped provider arguments share the provider namespace
-						// across layers, including names reserved for Terraform.
-						switch name {
-						case "count", "for_each", "depends_on", "provider", "locals", "lifecycle", "connection", "provisioner":
-							name = "_." + name
-						}
-
-						current[name] = parts
-					}
-				}
-			}
+		case "resource", "data", "ephemeral", "module":
+			mergeInlineEscape(current, layer)
 		}
 
 		maps.Copy(fields, current)
 	}
 
 	return fields
+}
+
+func mergeInlineEscape(fields map[string][]inlineField, layer *hcl.Block) {
+	if _, found := fields["_"]; !found {
+		return
+	}
+
+	escapes, _, _ := layer.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "_"}}})
+
+	delete(fields, "_")
+
+	for _, escape := range escapes.Blocks {
+		if layer.Type == "module" {
+			maps.Copy(fields, attributeFields(escape.Body))
+
+			continue
+		}
+
+		for name, parts := range fieldsInBody(escape.Body, true) {
+			// Keep provider arguments that share a name with a Terraform
+			// meta-argument in their own namespace across override layers.
+			switch name {
+			case "count", "for_each", "depends_on", "provider", "locals", "lifecycle", "connection", "provisioner":
+				name = "_." + name
+			}
+
+			fields[name] = parts
+		}
+	}
 }
 
 func inspectFields(fields map[string][]inlineField, scope evaluationScope, reader expressionReader, report reportIssue) {
@@ -279,7 +299,7 @@ func (field inlineField) inspect(scope evaluationScope, reader expressionReader,
 
 	block := field.block
 
-	fields := fieldsInBody(block.Body)
+	fields := fieldsInBody(block.Body, true)
 	if block.Type != "dynamic" {
 		inspectFields(fields, scope, reader, report)
 

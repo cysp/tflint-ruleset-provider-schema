@@ -39,6 +39,7 @@ func TestPlugin(t *testing.T) {
 	t.Run("installed module conversion", testInstalledInput)
 	t.Run("module source spellings", testModuleSourceSpellings)
 	t.Run("escaped conversion", testEscapedConversion)
+	t.Run("module escape", testModuleEscape)
 	t.Run("conversion failures", testConversionFailures)
 	t.Run("try fallback", testTryFallback)
 	t.Run("collection projections", testCollectionProjections)

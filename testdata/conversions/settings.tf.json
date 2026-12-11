@@ -19,5 +19,12 @@
     "json_reference": {
       "value": "${convert(local.json_options, object({ omitted = optional(bool, false) })).omitted}"
     }
+  },
+  "module": {
+    "decoded": {
+      "source": "./child",
+      "for_each": "${{ for key, row in var.models : key => jsonencode(row) }}",
+      "_": { "options": "${jsondecode(each.value)}" }
+    }
   }
 }

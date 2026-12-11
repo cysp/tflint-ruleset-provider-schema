@@ -34,11 +34,12 @@ func testConversions(t *testing.T) {
 		"conversions/main.tf:51,27-35",
 		"conversions/overrides.tf:3,15-23",
 		"conversions/overrides.tf:21,72-80",
-		"conversions/repetition.tf:4,15-23",
+		"conversions/repetition.tf:4,19-27",
 		"conversions/override.tf:19,15-23",
 		"conversions/settings.tf.json:5,20-30",
 		"conversions/settings.tf.json:17,16-102",
 		"conversions/settings.tf.json:20,16-101",
+		"conversions/settings.tf.json:27,25-52",
 		"conversions/staging.tfvars:1,24-32",
 		"conversions/terraform.tfvars:1,24-32",
 	}
@@ -73,7 +74,7 @@ func testConversions(t *testing.T) {
 		checkOutput(t, plan, "overridden", false)
 		checkOutput(t, plan, "counts", []any{corrected, corrected})
 		instances := []any{corrected, true}
-		checkOutput(t, plan, "callers", []any{instances, instances, instances})
+		checkOutput(t, plan, "callers", []any{instances, instances, instances, instances})
 	}
 
 	t.Run("JSON local reads the supplied input", func(t *testing.T) {
@@ -183,6 +184,37 @@ func testEscapedConversion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func testModuleEscape(t *testing.T) {
+	t.Helper()
+	root := fixture(t, filepath.Join("conversions", "module_escape"))
+	enableConversions(t, root, "")
+	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
+
+	want := []string{
+		"module_escape/main.tf:4,25-33",
+		"module_escape/main.tf:23,14-50",
+		"module_escape/main.tf:37,17-39",
+		"module_escape/main.tf.json:5,25-103",
+		"module_escape/main.tf.json:9,18-96",
+	}
+	checkConversionLint(t, root, want)
+	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true, false, false})
+
+	// Terraform applies the override before expansion. TFLint can instead
+	// visit the invalid index in the unused primary escape block.
+	mainFile := filepath.Join(root, "main.tf")
+	write(t, mainFile, []byte(strings.Replace(string(read(t, mainFile)), "[{}][count.index]", "[{}][count.index + 1]", 1)))
+	checkConversionLint(t, root, want)
+
+	for _, name := range []string{"main.tf", "main.tf.json"} {
+		path := filepath.Join(root, name)
+		write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), galleryTypo, "omitted")))
+	}
+
+	checkConversionLint(t, root, nil)
+	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true, true, true})
 }
 
 func testModuleSourceSpellings(t *testing.T) {
