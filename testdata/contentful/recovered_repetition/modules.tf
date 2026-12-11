@@ -60,3 +60,14 @@ module "suffix" {
 
   row = count.index == 1 ? local.bad : local.placeholder
 }
+
+module "string_suffix" {
+  source = "./child"
+  count  = length(try(["ab"][var.q ? 0 : 0], "é"))
+
+  row = count.index == 1 ? local.bad : local.placeholder
+}
+
+output "string_suffix" {
+  value = [for instance in module.string_suffix : [instance.row.id, instance.row.disabled]]
+}

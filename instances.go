@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -379,9 +380,9 @@ func (resource repetition) instanceLimitForValue(value cty.Value, byLength bool)
 
 	typ := value.Type()
 	if byLength && typ == cty.String {
-		// Every grapheme occupies at least one byte, independent of the
-		// Terraform binary's Unicode tables. The empty bound is exact.
-		return len(value.AsString())
+		// Every grapheme contains at least one code point, independent of
+		// the Unicode tables in the Terraform binary.
+		return utf8.RuneCountInString(value.AsString())
 	}
 
 	if byLength && knownCollection(value) || typ.IsMapType() || typ.IsObjectType() || typ.Equals(cty.Set(cty.String)) {

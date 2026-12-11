@@ -51,15 +51,18 @@ func testRecoveredRepetition(t *testing.T) {
 					plan := terraformPlan(t, root)
 					bad, anchor := []any{"bad", repaired}, []any{"anchor", true}
 					row := []any{bad}
+					suffix := []any{anchor, bad}
 
 					// Count, map, count prefix, fixed key, both predicates and count suffix.
-					want := []any{row, row, []any{bad, anchor}, []any{anchor, bad}, row, row, []any{anchor, bad}}
+					want := []any{row, row, []any{bad, anchor}, []any{anchor, bad}, row, row, suffix}
 					if binding == "null" {
-						want = []any{[]any{}, []any{}, row, row, row, []any{[]any{"ok", true}}, []any{anchor}}
+						suffix = []any{anchor}
+						want = []any{[]any{}, []any{}, row, row, row, []any{[]any{"ok", true}}, suffix}
 					}
 
 					checkOutput(t, plan, "managed", want)
 					checkOutput(t, plan, "declared", want)
+					checkOutput(t, plan, "string_suffix", suffix)
 				}
 			})
 		}
@@ -120,7 +123,7 @@ func repetitionFindings(binding string, repaired bool) ([]finding, []finding) {
 
 	if binding == "true" || binding == "false" {
 		resource = append(resource, finding{field + "10,54-63", hint}, finding{field + "22,54-63", hint}, finding{field + "96,21-110", hint})
-		module = append(module, finding{arg + "5,9-18", hint}, finding{arg + "12,9-18", hint}, finding{arg + "61,28-37", hint})
+		module = append(module, finding{arg + "5,9-18", hint}, finding{arg + "12,9-18", hint}, finding{arg + "61,28-37", hint}, finding{arg + "68,28-37", hint})
 	}
 
 	return resource, module
