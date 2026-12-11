@@ -73,7 +73,7 @@ func (reader expressionReader) usesRecovery(expr hclsyntax.Expression, seen map[
 		case *hclsyntax.FunctionCallExpr:
 			name := strings.TrimPrefix(part.Name, "core::")
 			if !folded && !part.ExpandFinal && (name == "try" || name == "can") {
-				folded = reader.scopedCatch(part, enclosingIterations(part, loops))
+				folded = reader.iterationCatch(part, loops)
 			}
 		}
 
@@ -96,7 +96,7 @@ func (reader expressionReader) usesRecovery(expr hclsyntax.Expression, seen map[
 
 // A catch may use an iterator field even though an unrelated field in the
 // same input is unknown. Only iteration bodies introduce their bindings.
-func enclosingIterations(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.ForExpr) []*hclsyntax.ForExpr {
+func (reader expressionReader) iterationCatch(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.ForExpr) bool {
 	var enclosing []*hclsyntax.ForExpr
 
 	needed := 0
@@ -107,6 +107,12 @@ func enclosingIterations(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.Fo
 			continue
 		}
 
+		// A literal false filter excludes both the key and the value before
+		// either needs its iterator bindings, even inside a nested loop.
+		if filter, ok := unwrapValue(loop.CondExpr).(*hclsyntax.LiteralValueExpr); ok && filter.Val.RawEquals(cty.False) {
+			return false
+		}
+
 		enclosing = append(enclosing, loop)
 		for _, ref := range refs {
 			if ref.RootName() == loop.ValVar || ref.RootName() == loop.KeyVar {
@@ -115,7 +121,7 @@ func enclosingIterations(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.Fo
 		}
 	}
 
-	return enclosing[:needed]
+	return reader.scopedCatch(call, enclosing[:needed])
 }
 
 func (reader expressionReader) scopedCatch(call *hclsyntax.FunctionCallExpr, loops []*hclsyntax.ForExpr) bool {
