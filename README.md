@@ -106,14 +106,23 @@ public group. `flatten` visits `values(groups)` in key order, including
 through nested tuple constructors.
 A partially known set can establish a required row while its iteration order
 is still uncertain. A filter such as `one([for f in fields : f if f.id == "a"])`
-can select a row when it is the only possible match.
+can select a row when it is the only possible match. When all surviving rows
+have fixed public values and order, the complete tuple can supply `join`,
+`jsonencode`, `tolist`, equality and length checks. For example, filtering a required
+`"status"` and an optional `"byline"` for `id == "status"` yields the
+one-element tuple `["status"]`. A filtered-out row does not evaluate its
+body. An error in a surviving body or its filter can still select a `try`
+fallback. A required row proves the sequence is nonempty even when another
+member's presence or position remains unresolved.
 When every possible set member is a known public string, `setunion` retains
 a required member from any operand. `setintersection` requires it in every operand, and
 `setsubtract` requires it on the left and excludes every possible match on
 the right. A fixed list or tuple of operands passed with `...` supplies the
 same evidence as positional arguments. An empty numeric set can unify with a
 string operand, including when its type comes from `convert([], set(number))`.
-A comprehension can use those members to select object rows. `contains` can
+A `for` expression visits those strings in lexical order, so multiple
+required members still bound the projected length even when their bodies
+produce the same value. `contains` can
 decide a public string is required or absent. The required and possible counts
 bound `length`, so a comparison can select a branch when the whole interval
 gives the same answer. `anytrue` and `alltrue` can use a required Boolean
@@ -124,7 +133,8 @@ member can still move the row at a fixed index. When a member is protected,
 unresolved, null or requires element coercion, these bounds are unavailable.
 Lists of the same known type also preserve their elements.
 When `concat` could coerce the elements first, the rules need the resulting
-value. Correcting a discarded key can change the number of distinct elements
+value. For example, concatenating a numeric list and a recovered list of
+strings can convert the numbers to strings before an equality comparison. Correcting a discarded key can change the number of distinct elements
 in a Terraform set. [List and set fixture](testdata/contentful/required_elements/main.tf)
 
 For a comprehension, the rule checks the body of each element it can establish

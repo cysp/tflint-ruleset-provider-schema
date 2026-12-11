@@ -12,6 +12,7 @@ import (
 	hcljson "github.com/hashicorp/hcl/v2/json"
 	"github.com/terraform-linters/tflint-plugin-sdk/hclext"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 // A shared definition supplies the expression. Its consumer owns the diagnostic.
@@ -399,7 +400,7 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 		return shape{} // use the complete pre-conversion value when available
 	}
 
-	if inputs, _ := reader.concatInputs(call.Args); inputs == nil {
+	if _, typ := reader.concatInputs(call.Args); typ == cty.NilType {
 		return shape{}
 	}
 
@@ -421,7 +422,8 @@ func (reader expressionReader) concat(call *hclsyntax.FunctionCallExpr) shape {
 }
 
 // With a tuple operand, concat preserves each input element's type. Lists of
-// the same type also preserve it. Other lists can convert to a common type.
+// the same type also preserve it. For other lists return the operands with
+// NilType: only the concrete concat result can establish their coerced values.
 func (reader expressionReader) concatInputs(args []hclsyntax.Expression) ([]alternativeResults, cty.Type) {
 	inputs := make([]alternativeResults, 0, len(args))
 
@@ -464,7 +466,7 @@ func (reader expressionReader) concatInputs(args []hclsyntax.Expression) ([]alte
 		return inputs, first
 	}
 
-	return nil, cty.NilType
+	return inputs, cty.NilType
 }
 
 // Row-by-row validity for a list or set is independent of order, length,
@@ -480,14 +482,26 @@ func (reader expressionReader) concatAlternatives(args []hclsyntax.Expression) a
 
 	sequence := orderedRows{}
 	guaranteed := true
+	exact := make([]cty.Value, 0, len(inputs))
 
 	for _, input := range inputs {
 		guaranteed = guaranteed && input.guaranteed
+		if v, ok := input.exactSequenceValue(); ok {
+			exact = append(exact, v)
+		}
 
 		sequence = sequence.appendInput(input)
 		if sequence == nil {
 			return result
 		}
+	}
+
+	if len(exact) == len(inputs) {
+		return applyCollection(stdlib.ConcatFunc, exact, guaranteed)
+	}
+
+	if typ == cty.NilType {
+		return result
 	}
 
 	result = singleResult(cty.UnknownVal(typ), guaranteed)

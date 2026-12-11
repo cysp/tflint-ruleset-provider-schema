@@ -34,6 +34,33 @@ func (rows orderedRows) at(index int64) (alternativeResults, bool) {
 	return alternativeResults{}, false
 }
 
+// Tuple construction preserves source order. A singleton needs no ordering
+// evidence, but an optional member can still change its cardinality.
+func (rows orderedRows) tupleResult(guaranteed bool) alternativeResults {
+	result := singleResult(cty.DynamicVal, guaranteed)
+	result.sequence = rows
+
+	values := make([]cty.Value, 0, len(rows))
+	for _, row := range rows {
+		v := row.body.value()
+		if !row.required || row.unordered && len(rows) > 1 || !v.IsWhollyKnown() || v.ContainsMarked() {
+			return result
+		}
+
+		values = append(values, v)
+	}
+
+	result.values[0] = cty.TupleVal(values)
+
+	return result
+}
+
+func (input alternativeResults) exactSequenceValue() (cty.Value, bool) {
+	v := input.value()
+
+	return v, knownCollection(v) && (v.Type().IsListType() || v.Type().IsTupleType()) && v.IsWhollyKnown() && !v.ContainsMarked()
+}
+
 func (rows orderedRows) possibleElements() []cty.Value {
 	var elements []cty.Value
 	for _, row := range rows {

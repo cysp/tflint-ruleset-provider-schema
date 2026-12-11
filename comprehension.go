@@ -252,7 +252,8 @@ func (reader expressionReader) projectAlternatives(loop *hclsyntax.ForExpr, inpu
 	}
 
 	if input.stringSet != nil && input.value().Type().IsSetType() {
-		input.sequence = input.stringSet.rows(false)
+		// Terraform iterates a set of strings in lexical order.
+		input.sequence = input.stringSet.rows(true)
 	}
 
 	if rows := input.sequenceRows(); rows != nil {

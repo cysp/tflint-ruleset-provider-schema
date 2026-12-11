@@ -18,9 +18,9 @@ func (reader expressionReader) protectedLookup(expr hcl.Expression) bool {
 	return reader.protectedLocalLookup(expr, map[string]bool{}, true)
 }
 
-func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen map[string]bool, includeOrder bool) bool {
+func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen map[string]bool, includeProvisional bool) bool {
 	if hcljson.IsJSONExpression(expr) {
-		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.protectedLocalLookup(child, seen, includeOrder) })
+		return reader.anyJSONChild(expr, func(child hcl.Expression) bool { return reader.protectedLocalLookup(child, seen, includeProvisional) })
 	}
 
 	node, ok := expr.(hclsyntax.Node)
@@ -53,9 +53,9 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 			iteratorRefs.add(part)
 		case *hclsyntax.ForExpr:
 			// An unresolved set element can move when its value becomes known.
-			protected = includeOrder && control.iteratesPartialSet(part.CollExpr)
+			protected = includeProvisional && control.iteratesPartialSet(part.CollExpr)
 		case *hclsyntax.SplatExpr:
-			protected = includeOrder && control.iteratesPartialSet(part.Source)
+			protected = includeProvisional && control.iteratesPartialSet(part.Source)
 		case *hclsyntax.IndexExpr:
 			key, known := control.value(part.Key)
 			unboundControl = unboundControl || !known
@@ -63,11 +63,11 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 		case *hclsyntax.FunctionCallExpr:
 			var unbound bool
 
-			protected, unbound = control.callProtection(part, includeOrder)
+			protected, unbound = control.callProtection(part, includeProvisional)
 			unboundControl = unboundControl || unbound
 		case *hclsyntax.ScopeTraversalExpr:
 			if !iteratorRefs[part.Traversal[0].SourceRange()] {
-				protected = reader.protectedLocal(part.Traversal, seen, includeOrder)
+				protected = reader.protectedLocal(part.Traversal, seen, includeProvisional)
 			}
 		}
 
@@ -86,16 +86,36 @@ func (reader expressionReader) protectedLocalLookup(expr hcl.Expression, seen ma
 	return marked || unavailable
 }
 
-func (reader expressionReader) callProtection(call *hclsyntax.FunctionCallExpr, includeOrder bool) (bool, bool) {
+func (reader expressionReader) callProtection(call *hclsyntax.FunctionCallExpr, includeProvisional bool) (bool, bool) {
 	switch strings.TrimPrefix(call.Name, "core::") {
+	case "concat":
+		return includeProvisional && reader.provisionalConcat(call), false
 	case "reverse":
-		return includeOrder && reader.provisionalReverse(call), false
+		return includeProvisional && reader.provisionalReverse(call), false
 	case "try", "can":
 		// A caught error can lose the marks of its operands.
 		return reader.inputProtection(call)
 	default:
 		return false, false
 	}
+}
+
+// concat can infer list(number) from a numeric list and a list whose
+// element type is still dynamic. The concrete lists can unify to string,
+// changing even an equality that the host has already folded.
+func (reader expressionReader) provisionalConcat(call *hclsyntax.FunctionCallExpr) bool {
+	provisional := false
+
+	for _, arg := range call.Args {
+		value, ok := reader.value(arg)
+		if !ok || !value.Type().IsListType() {
+			return false
+		}
+
+		provisional = provisional || value.Type().HasDynamicTypes() && !value.IsWhollyKnown()
+	}
+
+	return provisional
 }
 
 // The host can compute an index or predicate using cty's temporary order
@@ -262,10 +282,10 @@ func (reader expressionReader) inspectInputSyntax(expr hcl.Expression, typeRefs 
 	return marked
 }
 
-func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool, includeOrder bool) bool {
+func (reader expressionReader) protectedLocal(ref hcl.Traversal, seen map[string]bool, includeProvisional bool) bool {
 	local := reader.unvisitedLocal(ref, seen)
 
-	return local != nil && reader.inModule().protectedLocalLookup(local.Expr, seen, includeOrder)
+	return local != nil && reader.inModule().protectedLocalLookup(local.Expr, seen, includeProvisional)
 }
 
 func (reader expressionReader) unvisitedLocal(ref hcl.Traversal, seen map[string]bool) *hcl.Attribute {

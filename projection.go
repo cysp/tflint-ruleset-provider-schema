@@ -62,20 +62,20 @@ func (reader expressionReader) splatAlternatives(expr *hclsyntax.SplatExpr) alte
 		return result
 	}
 
-	result := singleResult(cty.DynamicVal, input.guaranteed)
+	rows := make(orderedRows, 0, len(input.sequence))
+	guaranteed := input.guaranteed
 
-	result.sequence = make(orderedRows, 0, len(input.sequence))
 	for _, row := range input.sequence {
 		body := row.body.traverse(steps)
 		if row.required && len(body.values) == 0 {
 			return alternativeResults{}
 		}
 
-		result.sequence = append(result.sequence, collectionRow{body: body, required: row.required, unordered: row.unordered})
-		result.guaranteed = result.guaranteed && body.guaranteed
+		rows = append(rows, collectionRow{body: body, required: row.required, unordered: row.unordered})
+		guaranteed = guaranteed && body.guaranteed
 	}
 
-	return result
+	return rows.tupleResult(guaranteed)
 }
 
 // Flatten nested sequences in order. An optional enclosing group cannot
@@ -91,14 +91,12 @@ func (input alternativeResults) flattened() alternativeResults {
 		return applyCollection(stdlib.FlattenFunc, []cty.Value{input.value()}, input.guaranteed)
 	}
 
-	result := singleResult(cty.DynamicVal, input.guaranteed)
-
-	result.sequence = rows.flattenInto(orderedRows{}, collectionRow{required: true})
-	if result.sequence == nil {
+	flattened := rows.flattenInto(orderedRows{}, collectionRow{required: true})
+	if flattened == nil {
 		return singleResult(cty.DynamicVal, false)
 	}
 
-	return result
+	return flattened.tupleResult(input.guaranteed)
 }
 
 func (rows orderedRows) flattenInto(result orderedRows, parent collectionRow) orderedRows {
@@ -257,7 +255,7 @@ func projectTupleRows(loop *hclsyntax.ForExpr, input alternativeResults, operand
 		}
 	}
 
-	return result
+	return result.sequence.tupleResult(result.guaranteed)
 }
 
 func projectTupleRow(loop *hclsyntax.ForExpr, key cty.Value, row collectionRow, operand iterationOperand) (collectionRow, bool) {

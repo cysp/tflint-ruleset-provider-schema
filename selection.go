@@ -70,7 +70,7 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	}
 
 	if protected {
-		if result, public := reader.publicOrderInvariant(expr); public {
+		if result, public := reader.publicSelectorInvariant(expr); public {
 			return result, true
 		}
 
@@ -97,10 +97,10 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	return value, ok
 }
 
-// Order uncertainty alone can leave a public scalar invariant (for example,
-// nonzero cardinality). A protected selection or caught failure still needs
-// the ordinary opaque selector, even if the host folded it to a scalar.
-func (reader expressionReader) publicOrderInvariant(expr hcl.Expression) (cty.Value, bool) {
+// Public operands can establish a scalar even when the host used a
+// provisional collection order or element type. A protected selection or
+// caught failure still requires an opaque selector.
+func (reader expressionReader) publicSelectorInvariant(expr hcl.Expression) (cty.Value, bool) {
 	marked, missing := reader.inputProtection(expr)
 	if marked || missing || reader.protectedLocalLookup(expr, map[string]bool{}, false) {
 		return cty.NilVal, false
@@ -303,7 +303,7 @@ func (reader expressionReader) alternative(expr hcl.Expression) alternativeResul
 	// succeeds. Even one recoverable value can still depend on a guard that
 	// may fail. Preserve that value together with its success guarantee.
 	result := reader.reconstructAlternative(expr)
-	if result.guaranteed || result.value().IsKnown() || result.hasChoices() {
+	if len(result.values) == 0 || result.guaranteed || result.value().IsKnown() || result.hasChoices() {
 		return result
 	}
 
@@ -499,6 +499,8 @@ func (reader expressionReader) functionAlternatives(call *hclsyntax.FunctionCall
 	switch name {
 	case "merge":
 		return reader.collectionCall(call, stdlib.MergeFunc)
+	case "jsonencode":
+		return reader.replayFunction(call, stdlib.JSONEncodeFunc)
 	case "reverse":
 		return reader.reverseAlternatives(call)
 	case "toset", "setsubtract", "setintersection", "setunion":
@@ -586,6 +588,10 @@ func (results alternativeResults) reversed(guaranteed bool) alternativeResults {
 			result.sequence = members.rows(false)
 
 			return result
+		}
+
+		if value, ok := results.exactSequenceValue(); ok {
+			return applyCollection(stdlib.ReverseListFunc, []cty.Value{value}, guaranteed)
 		}
 
 		if rows := results.sequenceRows(); rows != nil {
@@ -1149,7 +1155,12 @@ func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shap
 	}
 
 	if len(choices) == 1 {
-		return reader.read(choices[0])
+		result := reader.read(choices[0])
+		// A public invariant can select an arm even when the host folded
+		// the enclosing conditional to the other arm.
+		result.restricted = result.restricted || reader.protectedLookup(expr.Condition)
+
+		return result
 	}
 
 	result := reader.commonShape(choices, expr.Range())
