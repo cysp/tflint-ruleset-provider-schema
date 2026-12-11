@@ -130,3 +130,32 @@ output "more_than_one" {
   type  = object({ id = string, disabled = optional(bool, false) })
   value = length([for id in local.ids : id]) > 1 ? local.bad : local.good
 }
+
+locals {
+  mixed = concat(tolist([12]), tolist(local.exact)) == tolist(["12", "status"])
+}
+
+output "mixed_lists" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = local.mixed ? local.good : local.bad
+}
+
+locals {
+  tags = setunion(local.ids, toset(["slug"]))
+  rows = [for id in local.tags : { id = id } if id != "byline"]
+}
+
+output "at_least_two" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = length([for id in local.tags : 7]) >= 2 ? local.bad : local.good
+}
+
+output "ordered_ids" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = join("/", local.rows[*].id) == "slug/status" ? local.bad : local.good
+}
+
+output "mixed_true" {
+  type  = object({ id = string, disabled = optional(bool, false) })
+  value = local.mixed ? local.bad : local.good
+}

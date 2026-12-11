@@ -75,6 +75,7 @@ func projectedFindings(byline string, repaired bool) ([]finding, []finding) {
 	managedSpans := []string{"90,21-86"}
 	spans := []string{
 		"46,18-27", "47,54-63", "48,69-78", "49,53-62", "50,42-51", "52,32-41", "53,22-31", "54,35-44", "58,25-34", "61,58-67", "62,102-111", "111,63-72", "126,135-144",
+		"150,53-62", "155,58-67", "160,25-34",
 	}
 
 	if byline == "unset" {
@@ -117,6 +118,10 @@ func checkProjectedPlan(t *testing.T, plan tfjson.Plan, byline, private, repaire
 
 	checkOutput(t, plan, "more_than_one", optional)
 	checkOutput(t, plan, "encoded", bad)
+	checkOutput(t, plan, "mixed_lists", good)
+	checkOutput(t, plan, "mixed_true", bad)
+	checkOutput(t, plan, "ordered_ids", bad)
+	checkOutput(t, plan, "at_least_two", bad)
 	checkOutput(t, plan, "nested", bad)
 
 	for _, name := range []string{"direct", "ordered"} {

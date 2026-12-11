@@ -70,7 +70,7 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	}
 
 	if protected {
-		if result, public := reader.publicOrderInvariant(expr); public {
+		if result, public := reader.publicSelectorInvariant(expr); public {
 			return result, true
 		}
 
@@ -97,10 +97,10 @@ func (reader expressionReader) selectorValue(expr hcl.Expression) (cty.Value, bo
 	return value, ok
 }
 
-// Order uncertainty alone can leave a public scalar invariant (for example,
-// nonzero cardinality). A protected selection or caught failure still needs
-// the ordinary opaque selector, even if the host folded it to a scalar.
-func (reader expressionReader) publicOrderInvariant(expr hcl.Expression) (cty.Value, bool) {
+// Public operands can establish a scalar even when the host used a
+// provisional collection order or element type. A protected selection or
+// caught failure still requires an opaque selector.
+func (reader expressionReader) publicSelectorInvariant(expr hcl.Expression) (cty.Value, bool) {
 	marked, missing := reader.inputProtection(expr)
 	if marked || missing || reader.protectedLocalLookup(expr, map[string]bool{}, false) {
 		return cty.NilVal, false
@@ -1155,7 +1155,12 @@ func (reader expressionReader) conditional(expr *hclsyntax.ConditionalExpr) shap
 	}
 
 	if len(choices) == 1 {
-		return reader.read(choices[0])
+		result := reader.read(choices[0])
+		// A public invariant can select an arm even when the host folded
+		// the enclosing conditional to the other arm.
+		result.restricted = result.restricted || reader.protectedLookup(expr.Condition)
+
+		return result
 	}
 
 	result := reader.commonShape(choices, expr.Range())

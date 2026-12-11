@@ -62,20 +62,20 @@ func (reader expressionReader) splatAlternatives(expr *hclsyntax.SplatExpr) alte
 		return result
 	}
 
-	result := singleResult(cty.DynamicVal, input.guaranteed)
+	rows := make(orderedRows, 0, len(input.sequence))
+	guaranteed := input.guaranteed
 
-	result.sequence = make(orderedRows, 0, len(input.sequence))
 	for _, row := range input.sequence {
 		body := row.body.traverse(steps)
 		if row.required && len(body.values) == 0 {
 			return alternativeResults{}
 		}
 
-		result.sequence = append(result.sequence, collectionRow{body: body, required: row.required, unordered: row.unordered})
-		result.guaranteed = result.guaranteed && body.guaranteed
+		rows = append(rows, collectionRow{body: body, required: row.required, unordered: row.unordered})
+		guaranteed = guaranteed && body.guaranteed
 	}
 
-	return result
+	return rows.tupleResult(guaranteed)
 }
 
 // Flatten nested sequences in order. An optional enclosing group cannot
