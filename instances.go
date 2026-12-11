@@ -3,9 +3,10 @@ package main
 import (
 	"iter"
 	"maps"
-	"slices"
+	"math"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -283,7 +284,12 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 	resource = resource.effective()
 
 	return func(yield func(evaluationScope) bool) {
-		if !scope.hasInputValidation && resource.hasEmptyOutcome(reader) {
+		limit := math.MaxInt
+		if !scope.hasInputValidation {
+			limit = resource.instanceLimit(reader)
+		}
+
+		if limit == 0 {
 			return
 		}
 
@@ -298,7 +304,9 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 
 			// A direct sensitive count still has public Terraform instance indexes.
 			count, _ := value.Unmark()
-			for i := range minimumCount(count) {
+
+			total, _ := minimumCount(count)
+			for i := range min(total, limit) {
 				if !yield(scope.withIterator("count", cty.ObjectVal(map[string]cty.Value{"index": cty.NumberIntVal(int64(i))}))) {
 					return
 				}
@@ -311,25 +319,24 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 	}
 }
 
-// A concrete public binding that produces no instances is enough to skip
-// the entire body. A possible collection length of zero is not a witness.
-func (resource repetition) hasEmptyOutcome(reader expressionReader) bool {
+// Use concrete public bindings to limit the prefix of count indexes checked.
+// For for_each only an empty expansion proves absence without comparing keys.
+func (resource repetition) instanceLimit(reader expressionReader) int {
 	expr := resource.forEach
 	if resource.count != nil {
 		expr = resource.count
 	}
 
 	if expr == nil || len(reader.variables) == 0 {
-		return false
+		return math.MaxInt
 	}
 
 	reader.checkingHost = true
 	if !reader.unresolvedInputs(expr, map[string]bool{}) {
-		return false
+		return math.MaxInt
 	}
 
-	// length has a zero result precisely on an empty collection or string.
-	// The concrete trials can evaluate its argument without implementing length.
+	// Evaluate the collection itself so a length call can contribute its size.
 	byLength := false
 
 	if resource.count != nil {
@@ -343,31 +350,50 @@ func (resource repetition) hasEmptyOutcome(reader expressionReader) bool {
 	trial := booleanProjection{requireReadableInput: true}
 
 	outcomes, supported := trial.outcomes(reader, expr)
+	if !supported {
+		return math.MaxInt
+	}
 
-	return supported && slices.ContainsFunc(outcomes.values, func(value cty.Value) bool {
-		return resource.emptyValue(value, byLength)
-	})
+	limit := math.MaxInt
+	for _, value := range outcomes.values {
+		limit = min(limit, resource.instanceLimitForValue(value, byLength))
+	}
+
+	return limit
 }
 
-// Invalid repetition values (for example, a null count or an empty tuple for
-// for_each) do not demonstrate a successful zero-instance expansion.
-func (resource repetition) emptyValue(value cty.Value, byLength bool) bool {
+// Invalid repetition values cannot witness an instance count. Return MaxInt
+// when the value does not establish a tighter limit.
+func (resource repetition) instanceLimitForValue(value cty.Value, byLength bool) int {
 	if value.IsNull() {
-		return false
+		return math.MaxInt
+	}
+
+	if resource.count != nil && !byLength {
+		if n, valid := minimumCount(value); valid {
+			return n
+		}
+
+		return math.MaxInt
 	}
 
 	typ := value.Type()
-	if byLength {
-		return typ == cty.String && value.AsString() == "" || knownCollection(value) && value.LengthInt() == 0
+	if byLength && typ == cty.String {
+		// ASCII grapheme boundaries are stable, including CRLF. For other
+		// strings only nonemptiness is independent of the Unicode tables.
+		s := value.AsString()
+		if strings.IndexFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+			return 1
+		}
+
+		return len(s) - strings.Count(s, "\r\n")
 	}
 
-	if resource.count != nil {
-		count, err := convert.Convert(value, cty.Number)
-
-		return err == nil && count.RawEquals(cty.Zero)
+	if byLength && knownCollection(value) || typ.IsMapType() || typ.IsObjectType() || typ.Equals(cty.Set(cty.String)) {
+		return value.LengthInt()
 	}
 
-	return (typ.IsMapType() || typ.IsObjectType() || typ.Equals(cty.Set(cty.String))) && value.LengthInt() == 0
+	return math.MaxInt
 }
 
 func (scope evaluationScope) forEachInstances(expr hcl.Expression, reader expressionReader) iter.Seq[evaluationScope] {
@@ -463,21 +489,21 @@ func (source sourceExpr) iterationValue(reader expressionReader, unknown cty.Val
 
 // count must eventually be a whole, nonnegative number. A refined unknown
 // count may guarantee an initial range of instance indexes.
-func minimumCount(value cty.Value) int {
+func minimumCount(value cty.Value) (int, bool) {
 	count, err := convert.Convert(value, cty.Number)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 
 	if !count.IsKnown() {
 		bound, inclusive := count.Range().NumberLowerBound()
 		if !count.Range().DefinitelyNotNull() || !bound.IsKnown() || bound.RawEquals(cty.NegativeInfinity) {
-			return 0
+			return 0, false
 		}
 
 		count, err = stdlib.Ceil(bound)
 		if err != nil {
-			return 0
+			return 0, false
 		}
 
 		if !inclusive && count.RawEquals(bound) {
@@ -488,11 +514,11 @@ func minimumCount(value cty.Value) int {
 	var total int
 
 	err = gocty.FromCtyValue(count, &total)
-	if err != nil {
-		return 0
+	if err != nil || total < 0 {
+		return 0, false
 	}
 
-	return total
+	return total, true
 }
 
 func (scope evaluationScope) collection(name string, collection cty.Value) iter.Seq[evaluationScope] {
