@@ -323,17 +323,45 @@ func (call moduleCallInputs) check(expand func() moduleInstances, scope evaluati
 }
 
 func expandedModuleArguments(runner tflint.Runner, attrs hcl.Attributes) moduleInstances {
-	body := &hclext.BodySchema{}
+	direct := hclext.BodySchema{}
 	for name := range attrs {
-		body.Attributes = append(body.Attributes, hclext.AttributeSchema{Name: name})
+		direct.Attributes = append(direct.Attributes, hclext.AttributeSchema{Name: name})
 	}
 
-	includeEscapeBlock(body)
+	// TFLint adds a dynamic block to every expansion schema. HCL JSON
+	// prefers an explicitly requested attribute, preserving the module input.
+	module := direct
+	if attrs["dynamic"] == nil {
+		module.Attributes = append(module.Attributes, hclext.AttributeSchema{Name: "dynamic"})
+	}
 
-	content, err := runner.GetModuleContent(&hclext.BodySchema{Blocks: []hclext.BlockSchema{{Type: "module", LabelNames: []string{"name"}, Body: body}}}, nil)
+	escaped := module
+	includeEscapeBlock(&escaped)
+
+	expand := func(body *hclext.BodySchema) *hclext.BodyContent {
+		content, err := runner.GetModuleContent(&hclext.BodySchema{Blocks: []hclext.BlockSchema{{Type: "module", LabelNames: []string{"name"}, Body: body}}}, nil)
+		if err != nil {
+			return nil
+		}
+
+		return content
+	}
+
+	content := expand(&escaped)
+	if content == nil {
+		// One escape that fails to expand can withhold all calls from the
+		// host. Direct arguments can still have independent bindings.
+		content = expand(&module)
+	}
+
+	if content == nil && attrs["dynamic"] == nil {
+		// The extra dynamic attribute itself can be unavailable to TFLint.
+		content = expand(&direct)
+	}
+
 	results := moduleInstances{}
 
-	if err == nil {
+	if content != nil {
 		for _, block := range content.Blocks {
 			results[block.Labels[0]] = append(results[block.Labels[0]], mergeExpandedEscape(block.Body))
 		}

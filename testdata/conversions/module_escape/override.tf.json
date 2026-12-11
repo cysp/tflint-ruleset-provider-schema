@@ -1,5 +1,6 @@
 {
   "module": {
+    "unused": { "count": 0 },
     "overridden": {
       "dynamic": { "omitted": true }
     }

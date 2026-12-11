@@ -191,12 +191,21 @@ func testModuleEscape(t *testing.T) {
 	root := fixture(t, filepath.Join("conversions", "module_escape"))
 	enableConversions(t, root, "")
 	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
-	checkConversionLint(t, root, []string{
+
+	want := []string{
 		"module_escape/main.tf:4,25-33",
+		"module_escape/main.tf:23,14-36",
 		"module_escape/main.tf.json:5,25-103",
 		"module_escape/main.tf.json:9,18-96",
-	})
-	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true})
+	}
+	checkConversionLint(t, root, want)
+	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true, false})
+
+	// Terraform applies the override before expansion. TFLint can instead
+	// visit the invalid index in the unused primary escape block.
+	mainFile := filepath.Join(root, "main.tf")
+	write(t, mainFile, []byte(strings.Replace(string(read(t, mainFile)), "[{}][count.index]", "[{}][count.index + 1]", 1)))
+	checkConversionLint(t, root, want)
 
 	for _, name := range []string{"main.tf", "main.tf.json"} {
 		path := filepath.Join(root, name)
@@ -204,7 +213,7 @@ func testModuleEscape(t *testing.T) {
 	}
 
 	checkConversionLint(t, root, nil)
-	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true})
+	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true, true})
 }
 
 func testModuleSourceSpellings(t *testing.T) {
