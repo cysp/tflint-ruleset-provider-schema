@@ -232,31 +232,44 @@ func effectiveInlineFields(layers hcl.Blocks) map[string][]inlineField {
 	for _, layer := range layers {
 		current := fieldsInBody(layer.Body)
 		switch layer.Type {
-		case "resource", "data", "ephemeral":
-			if _, escaped := current["_"]; escaped {
-				content, _, _ := layer.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "_"}}})
-
-				delete(current, "_")
-
-				for _, block := range content.Blocks {
-					for name, parts := range fieldsInBody(block.Body) {
-						// Escaped provider arguments share the provider namespace
-						// across layers, including names reserved for Terraform.
-						switch name {
-						case "count", "for_each", "depends_on", "provider", "locals", "lifecycle", "connection", "provisioner":
-							name = "_." + name
-						}
-
-						current[name] = parts
-					}
-				}
-			}
+		case "resource", "data", "ephemeral", "module":
+			mergeInlineEscape(current, layer)
 		}
 
 		maps.Copy(fields, current)
 	}
 
 	return fields
+}
+
+func mergeInlineEscape(fields map[string][]inlineField, layer *hcl.Block) {
+	if _, found := fields["_"]; !found {
+		return
+	}
+
+	escapes, _, _ := layer.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "_"}}})
+
+	delete(fields, "_")
+
+	for _, escape := range escapes.Blocks {
+		inputs := fieldsInBody(escape.Body)
+		if layer.Type == "module" {
+			maps.Copy(fields, inputs)
+
+			continue
+		}
+
+		for name, parts := range inputs {
+			// Keep provider arguments that share a name with a Terraform
+			// meta-argument in their own namespace across override layers.
+			switch name {
+			case "count", "for_each", "depends_on", "provider", "locals", "lifecycle", "connection", "provisioner":
+				name = "_." + name
+			}
+
+			fields[name] = parts
+		}
+	}
 }
 
 func inspectFields(fields map[string][]inlineField, scope evaluationScope, reader expressionReader, report reportIssue) {

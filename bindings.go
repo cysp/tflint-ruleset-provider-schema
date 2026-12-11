@@ -60,8 +60,7 @@ func (inspection *resourceInspection) expandedResources(resourceType string, req
 		return nil
 	}
 
-	escaped := *schema
-	schema.Blocks = append(schema.Blocks, hclext.BlockSchema{Type: "_", Body: &escaped})
+	includeEscapeBlock(schema)
 
 	content, err := inspection.runner.GetResourceContent(resourceType, schema, nil)
 	if err != nil {
@@ -71,17 +70,25 @@ func (inspection *resourceInspection) expandedResources(resourceType string, req
 	bodies := map[string][]*hclext.BodyContent{}
 
 	for _, resource := range content.Blocks {
-		body := resource.Body
-		for _, escape := range body.Blocks.OfType("_") {
-			maps.Copy(body.Attributes, escape.Body.Attributes)
-			body.Blocks = append(body.Blocks, escape.Body.Blocks...)
-		}
-
 		name := resource.Labels[1]
-		bodies[name] = append(bodies[name], body)
+		bodies[name] = append(bodies[name], mergeExpandedEscape(resource.Body))
 	}
 
 	return bodies
+}
+
+func includeEscapeBlock(schema *hclext.BodySchema) {
+	escaped := *schema
+	schema.Blocks = append(schema.Blocks, hclext.BlockSchema{Type: "_", Body: &escaped})
+}
+
+func mergeExpandedEscape(body *hclext.BodyContent) *hclext.BodyContent {
+	for _, escape := range body.Blocks.OfType("_") {
+		maps.Copy(body.Attributes, escape.Body.Attributes)
+		body.Blocks = append(body.Blocks, escape.Body.Blocks...)
+	}
+
+	return body
 }
 
 // An unrelated malformed nested block should not hide a bound argument.

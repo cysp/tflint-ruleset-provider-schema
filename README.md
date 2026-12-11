@@ -373,7 +373,9 @@ variable file leaves that assignment's warning active.
 
 Run TFLint in the module that owns the expression. For a module call the rule
 reads the child module's declared variable types and reports at the argument
-in the caller. Local relative sources can be read directly. For other sources,
+in the caller. An input in a module call's `_` escape block follows the same
+override precedence as a directly written argument. Local relative sources
+can be read directly. For other sources,
 initialize the root so the installed module and its manifest are available.
 For a literal source such as a GitHub shorthand, the rule can use
 `terraform modules -json` to match the address Terraform installed. An

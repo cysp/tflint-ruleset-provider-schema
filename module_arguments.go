@@ -241,12 +241,7 @@ func (decls languageDeclarations) checkCalls(root string, scope evaluationScope,
 			continue
 		}
 
-		args := mergedAttributes(blocks, slices.Collect(maps.Keys(targets)))
-		maps.DeleteFunc(args, func(key string, _ *hcl.Attribute) bool {
-			target := targets[key].target
-
-			return target.typ == cty.NilType || !containsObject(target.typ)
-		})
+		args := moduleArguments(blocks, targets)
 
 		if len(args) == 0 {
 			continue
@@ -269,6 +264,32 @@ func (decls languageDeclarations) checkCalls(root string, scope evaluationScope,
 	}
 
 	return nil
+}
+
+// Terraform merges each escape block into its module's input arguments before
+// applying the next override. Repetition and source still come from the outer block.
+func moduleArguments(blocks hcl.Blocks, targets map[string]*variableDeclaration) hcl.Attributes {
+	schema := &hcl.BodySchema{}
+
+	for name, variable := range targets {
+		if typ := variable.target.typ; typ != cty.NilType && containsObject(typ) {
+			schema.Attributes = append(schema.Attributes, hcl.AttributeSchema{Name: name})
+		}
+	}
+
+	attrs := hcl.Attributes{}
+
+	for _, block := range blocks {
+		escapes, body, _ := block.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "_"}}})
+		for _, escape := range escapes.Blocks {
+			body = hcl.MergeBodies([]hcl.Body{body, escape.Body})
+		}
+
+		content, _, _ := body.PartialContent(schema)
+		maps.Copy(attrs, content.Attributes)
+	}
+
+	return attrs
 }
 
 func mergedAttributes(blocks hcl.Blocks, names []string) hcl.Attributes {
@@ -307,12 +328,14 @@ func expandedModuleArguments(runner tflint.Runner, attrs hcl.Attributes) moduleI
 		body.Attributes = append(body.Attributes, hclext.AttributeSchema{Name: name})
 	}
 
+	includeEscapeBlock(body)
+
 	content, err := runner.GetModuleContent(&hclext.BodySchema{Blocks: []hclext.BlockSchema{{Type: "module", LabelNames: []string{"name"}, Body: body}}}, nil)
 	results := moduleInstances{}
 
 	if err == nil {
 		for _, block := range content.Blocks {
-			results[block.Labels[0]] = append(results[block.Labels[0]], block.Body)
+			results[block.Labels[0]] = append(results[block.Labels[0]], mergeExpandedEscape(block.Body))
 		}
 	}
 

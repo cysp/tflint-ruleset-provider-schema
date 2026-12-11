@@ -31,5 +31,6 @@ output "callers" {
     [for instance in module.from_value : instance.omitted],
     [for instance in module.from_index : instance.omitted],
     [for instance in module.from_merge : instance.omitted],
+    [for instance in module.decoded : instance.omitted],
   ]
 }

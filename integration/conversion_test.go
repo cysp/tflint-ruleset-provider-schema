@@ -34,11 +34,12 @@ func testConversions(t *testing.T) {
 		"conversions/main.tf:51,27-35",
 		"conversions/overrides.tf:3,15-23",
 		"conversions/overrides.tf:21,72-80",
-		"conversions/repetition.tf:4,15-23",
+		"conversions/repetition.tf:4,19-27",
 		"conversions/override.tf:19,15-23",
 		"conversions/settings.tf.json:5,20-30",
 		"conversions/settings.tf.json:17,16-102",
 		"conversions/settings.tf.json:20,16-101",
+		"conversions/settings.tf.json:27,25-52",
 		"conversions/staging.tfvars:1,24-32",
 		"conversions/terraform.tfvars:1,24-32",
 	}
@@ -73,7 +74,7 @@ func testConversions(t *testing.T) {
 		checkOutput(t, plan, "overridden", false)
 		checkOutput(t, plan, "counts", []any{corrected, corrected})
 		instances := []any{corrected, true}
-		checkOutput(t, plan, "callers", []any{instances, instances, instances})
+		checkOutput(t, plan, "callers", []any{instances, instances, instances, instances})
 	}
 
 	t.Run("JSON local reads the supplied input", func(t *testing.T) {
