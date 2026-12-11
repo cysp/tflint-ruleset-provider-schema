@@ -17,10 +17,6 @@ import (
 // for each value of a single public Boolean. Keep the complete successful
 // results and account for failures that an enclosing operation can catch.
 func (reader expressionReader) booleanProjections(loop *hclsyntax.ForExpr) (alternativeResults, bool) {
-	if loop.CondExpr == nil {
-		return alternativeResults{}, false
-	}
-
 	result, ok := reader.booleanOutcomes(loop)
 
 	return result, ok && (len(result.values) == 1 || loop.KeyExpr == nil)

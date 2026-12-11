@@ -140,8 +140,6 @@ func testFilterLocals(t *testing.T) {
 	root := fixture(t, "filter_locals")
 	enableConversions(t, root, "")
 
-	const hint = `"` + statusTypo + `". Did you mean "disabled"?`
-
 	path := filepath.Join(root, "main.tf")
 
 	for _, repaired := range []bool{false, true} {
@@ -157,15 +155,7 @@ func testFilterLocals(t *testing.T) {
 
 			write(t, filepath.Join(root, "binding.auto.tfvars"), []byte(vars))
 
-			var want []finding
-			if !repaired && pick != "null" {
-				want = []finding{{"filter_locals/main.tf:14,97-100", hint}, {"filter_locals/main.tf:19,97-100", hint}, {"filter_locals/main.tf:24,34-37", hint}}
-				if pick == "" {
-					want = append(want, finding{"filter_locals/main.tf:29,29-66", hint})
-				} else {
-					want = append(want, finding{"filter_locals/main.tf:29,52-55", hint}, finding{"filter_locals/main.tf:33,46-49", hint})
-				}
-			}
+			want := filterLocalFindings(pick, repaired)
 
 			checkFindings(t, root, conversionRule, "warning", "The declared object type", want)
 
@@ -184,6 +174,12 @@ func testFilterLocals(t *testing.T) {
 					checkOutput(t, plan, output, rows)
 				}
 
+				optional := []any{}
+				if pick == "true" {
+					optional = rows
+				}
+
+				checkOutput(t, plan, "captured", map[string]any{"required": rows, "shadowed": rows, "optional": optional})
 				checkOutput(t, plan, "shadow", []any{rows})
 				checkOutput(t, plan, "caught", true)
 			}
@@ -204,4 +200,32 @@ output "value" {
 }
 `))
 	checkFindings(t, root, conversionRule, "warning", "The declared object type", nil)
+}
+
+func filterLocalFindings(pick string, repaired bool) []finding {
+	if repaired || pick == "null" {
+		return nil
+	}
+
+	const (
+		path = "filter_locals/main.tf:"
+		hint = `"` + statusTypo + `". Did you mean "disabled"?`
+	)
+
+	want := []finding{
+		{path + "14,97-100", hint},
+		{path + "19,97-100", hint},
+		{path + "24,34-37", hint},
+		{path + "39,16-115", hint},
+		{path + "40,16-115", hint},
+	}
+	if pick == "" {
+		return append(want, finding{path + "29,29-66", hint})
+	}
+
+	if pick == "true" {
+		want = append(want, finding{path + "41,16-111", hint})
+	}
+
+	return append(want, finding{path + "29,52-55", hint}, finding{path + "33,46-49", hint})
 }
