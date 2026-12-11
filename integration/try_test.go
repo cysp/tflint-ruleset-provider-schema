@@ -13,9 +13,7 @@ const statusTypo = "disbaled" //nolint:misspell // The authored key in the downs
 func testTryFallback(t *testing.T) {
 	t.Helper()
 	root := fixture(t, filepath.Join("contentful", "try"))
-	lock := ".terraform.lock.hcl"
-	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "contentful", lock)))
-	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false", "-lockfile=readonly")
+	initWithProviderLock(t, root, "contentful", "-lockfile=readonly")
 
 	config := filepath.Join(root, ".tflint.hcl")
 	provider := read(t, config)

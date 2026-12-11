@@ -306,9 +306,7 @@ func testCensus(t *testing.T) {
 
 func testMapKeyIdentity(t *testing.T) {
 	root := fixture(t, "identity")
-	lock := ".terraform.lock.hcl"
-	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "census", lock)))
-	run(t, root, 0, "terraform", "init", "-input=false", "-backend=false")
+	initWithProviderLock(t, root, "census")
 
 	path := filepath.Join(root, "main.tf")
 	source := string(read(t, path))
@@ -592,6 +590,17 @@ func fixture(t *testing.T, name string) string {
 	write(t, filepath.Join(root, ".tflint.hcl"), []byte("plugin \"provider-schema\" { enabled = true }\nplugin \"terraform\" { enabled = false }\n"))
 
 	return root
+}
+
+func initWithProviderLock(t *testing.T, root, lockFixture string, flags ...string) {
+	t.Helper()
+
+	const lock = ".terraform.lock.hcl"
+
+	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", lockFixture, lock)))
+
+	args := append([]string{"init", "-backend=false", "-input=false"}, flags...)
+	run(t, root, 0, "terraform", args...)
 }
 
 func run(t *testing.T, dir string, code int, tool string, args ...string) []byte {

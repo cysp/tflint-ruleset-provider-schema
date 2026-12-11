@@ -65,9 +65,7 @@ func testIteratorScope(t *testing.T, root string) {
 func testProviderIteratorValues(t *testing.T) {
 	t.Helper()
 	root := fixture(t, filepath.Join("contentful", "iterators"))
-	lock := ".terraform.lock.hcl"
-	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "contentful", lock)))
-	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
+	initWithProviderLock(t, root, "contentful")
 
 	for _, corrected := range []bool{false, true} {
 		var want []finding

@@ -13,9 +13,7 @@ func testProtectedProvider(t *testing.T) {
 	t.Helper()
 
 	root := fixture(t, filepath.Join("contentful", "protected_provider"))
-	lock := ".terraform.lock.hcl"
-	write(t, filepath.Join(root, lock), read(t, filepath.Join("..", "testdata", "contentful", lock)))
-	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false", "-lockfile=readonly")
+	initWithProviderLock(t, root, "contentful", "-lockfile=readonly")
 
 	path := filepath.Join(root, "main.tf")
 	authored := string(read(t, path))
