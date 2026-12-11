@@ -1,0 +1,12 @@
+{
+  "module": {
+    "escaped": {
+      "source": "./child",
+      "_": { "dynamic": "${convert({ ommitted = true }, object({ omitted = optional(bool, false) }))}" }
+    },
+    "direct": {
+      "source": "./child",
+      "dynamic": "${convert({ ommitted = true }, object({ omitted = optional(bool, false) }))}"
+    }
+  }
+}

@@ -186,6 +186,27 @@ func testEscapedConversion(t *testing.T) {
 	}
 }
 
+func testModuleEscape(t *testing.T) {
+	t.Helper()
+	root := fixture(t, filepath.Join("conversions", "module_escape"))
+	enableConversions(t, root, "")
+	run(t, root, 0, "terraform", "init", "-backend=false", "-input=false")
+	checkConversionLint(t, root, []string{
+		"module_escape/main.tf:4,25-33",
+		"module_escape/main.tf.json:5,25-103",
+		"module_escape/main.tf.json:9,18-96",
+	})
+	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true})
+
+	for _, name := range []string{"main.tf", "main.tf.json"} {
+		path := filepath.Join(root, name)
+		write(t, path, []byte(strings.ReplaceAll(string(read(t, path)), galleryTypo, "omitted")))
+	}
+
+	checkConversionLint(t, root, nil)
+	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true})
+}
+
 func testModuleSourceSpellings(t *testing.T) {
 	t.Helper()
 	root := fixture(t, "conversions")
