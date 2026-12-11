@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -319,9 +319,8 @@ func (resource repetition) instances(scope evaluationScope, reader expressionRea
 	}
 }
 
-// A concrete public binding that creates n instances rules out a guaranteed
-// count.index >= n. For for_each only an empty expansion proves absence
-// without comparing its actual keys.
+// Use concrete public bindings to limit the prefix of count indexes checked.
+// For for_each only an empty expansion proves absence without comparing keys.
 func (resource repetition) instanceLimit(reader expressionReader) int {
 	expr := resource.forEach
 	if resource.count != nil {
@@ -380,9 +379,14 @@ func (resource repetition) instanceLimitForValue(value cty.Value, byLength bool)
 
 	typ := value.Type()
 	if byLength && typ == cty.String {
-		// Every grapheme contains at least one code point, independent of
-		// the Unicode tables in the Terraform binary.
-		return utf8.RuneCountInString(value.AsString())
+		// ASCII grapheme boundaries are stable, including CRLF. For other
+		// strings only nonemptiness is independent of the Unicode tables.
+		s := value.AsString()
+		if strings.IndexFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+			return 1
+		}
+
+		return len(s) - strings.Count(s, "\r\n")
 	}
 
 	if byLength && knownCollection(value) || typ.IsMapType() || typ.IsObjectType() || typ.Equals(cty.Set(cty.String)) {

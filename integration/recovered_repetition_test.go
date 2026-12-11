@@ -68,6 +68,22 @@ func testRecoveredRepetition(t *testing.T) {
 		}
 	}
 
+	t.Run("CRLF is one grapheme", func(t *testing.T) {
+		path := filepath.Join(root, "modules.tf")
+		moduleSource := read(t, path)
+		vars := filepath.Join(root, "input.auto.tfvars")
+		_, module := repetitionFindings("unset", false)
+
+		t.Cleanup(func() { write(t, path, moduleSource) })
+		write(t, path, []byte(strings.ReplaceAll(string(moduleSource), "🇦🇺", `\r\n`)))
+		write(t, mainFile, original)
+		write(t, vars, nil)
+		write(t, config, declared)
+		checkFindings(t, root, conversionRule, "warning", "The declared object type", module)
+		write(t, vars, []byte("q = null"))
+		checkOutput(t, terraformPlan(t, root), "string_suffix", []any{[]any{"anchor", true}})
+	})
+
 	t.Run("cross-variable validation", func(t *testing.T) {
 		write(t, mainFile, append(original, []byte(`
 variable "policy" {

@@ -156,10 +156,10 @@ For a resource or module call, a concrete public Boolean binding that
 produces a smaller count can establish that later indexes are optional. A
 zero count or empty `for_each` collection makes the entire declaration optional.
 The check evaluates the repetition expression, including the argument to a
-count of the form `length(...)`. For strings it uses the number of Unicode
-code points as an upper bound. If several code points form one grapheme,
-the rule can still warn on an optional index. The check includes null for
-nullable inputs.
+count of the form `length(...)`. For ASCII strings it counts graphemes, treating
+CRLF as one. When a trial produces a non-ASCII string, the rule checks
+only the first index because Terraform versions can use different Unicode
+tables. The check includes null for nullable inputs.
 It defers this proof in roots with custom variable validations, which may
 exclude a binding through a reference to another input.
 Terraform exposes the instance indexes of a directly sensitive resource count.

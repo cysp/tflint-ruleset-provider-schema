@@ -63,7 +63,7 @@ module "suffix" {
 
 module "string_suffix" {
   source = "./child"
-  count  = length(try(["ab"][var.q ? 0 : 0], "é"))
+  count  = length(try(["ab"][var.q ? 0 : 0], "🇦🇺"))
 
   row = count.index == 1 ? local.bad : local.placeholder
 }
