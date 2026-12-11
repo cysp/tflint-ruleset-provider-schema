@@ -80,7 +80,7 @@ var projectionFunctions = func() map[string]function.Function { //nolint:gocheck
 	functions := maps.Clone(iteratorFunctions)
 	for name, impl := range map[string]function.Function{
 		"can": tryfunc.CanFunc, "try": tryfunc.TryFunc,
-		"merge": stdlib.MergeFunc, "jsonencode": stdlib.JSONEncodeFunc, "jsondecode": stdlib.JSONDecodeFunc,
+		"merge": stdlib.MergeFunc, "jsonencode": stdlib.JSONEncodeFunc,
 	} {
 		functions[name] = impl
 		functions["core::"+name] = impl

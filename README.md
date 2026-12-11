@@ -164,7 +164,7 @@ The rule also checks nested arguments inside provider-declared blocks and
 Terraform's legacy block syntax for eligible list or set attributes.
 
 The rule uses TFLint's expanded argument values for expressions such as
-`jsondecode(each.value)`. TFLint 0.66 expands resources before merging override
+`jsondecode(base64decode(each.value))`. TFLint 0.66 expands resources before merging override
 files. The rule uses an expanded value when its source and instance still match
 the effective declaration. If an override replaces the repetition or TFLint
 withholds an argument, a function of an iterator can remain unresolved.
@@ -283,7 +283,7 @@ call when a public left operand already decides the result, as in
 `false && ...` or `true || ...`. It checks conversions in the guard itself.
 An unknown or protected guard leaves the right operand eligible for a finding.
 
-In a native comprehension, the rule can evaluate `lookup` and string
+In a native comprehension, the rule can evaluate `jsondecode`, `lookup` and string
 operations with the current iterator binding. For example, it can check
 `local.flags[lower(key)]` or an object key built with `trimspace(key)` or
 `format("%sled", key)` for each surviving iteration. It also handles `chomp`,
@@ -306,7 +306,7 @@ literal object or a local with an independently evaluable definition can
 still supply the key. The warning covers the enclosing JSON string.
 
 A similar limit applies inside repeated resources. For example, in
-`convert(jsondecode(each.value), ...)` the host can supply the converted
+`convert(jsondecode(base64decode(each.value)), ...)` the host can supply the converted
 resource argument while the decoded object and its original keys remain
 unavailable. In a `try` expression, the rule follows a fallback when it can
 establish that the preceding argument failed. If TFLint cannot evaluate an
@@ -374,7 +374,10 @@ variable file leaves that assignment's warning active.
 Run TFLint in the module that owns the expression. For a module call the rule
 reads the child module's declared variable types and reports at the argument
 in the caller. An input in a module call's `_` escape block follows the same
-override precedence as a directly written argument. Local relative sources
+override precedence as a directly written argument. If TFLint cannot expand
+one call, the rule can still decode JSON values from a known iterator in
+another call. Escaped inputs that need a host-only function can remain
+unresolved when expansion fails. Local relative sources
 can be read directly. For other sources,
 initialize the root so the installed module and its manifest are available.
 For a literal source such as a GitHub shorthand, the rule can use

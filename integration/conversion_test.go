@@ -194,12 +194,13 @@ func testModuleEscape(t *testing.T) {
 
 	want := []string{
 		"module_escape/main.tf:4,25-33",
-		"module_escape/main.tf:23,14-36",
+		"module_escape/main.tf:23,14-50",
+		"module_escape/main.tf:37,17-39",
 		"module_escape/main.tf.json:5,25-103",
 		"module_escape/main.tf.json:9,18-96",
 	}
 	checkConversionLint(t, root, want)
-	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true, false})
+	checkOutput(t, terraformPlan(t, root), "values", []any{false, false, false, true, false, false})
 
 	// Terraform applies the override before expansion. TFLint can instead
 	// visit the invalid index in the unused primary escape block.
@@ -213,7 +214,7 @@ func testModuleEscape(t *testing.T) {
 	}
 
 	checkConversionLint(t, root, nil)
-	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true, true})
+	checkOutput(t, terraformPlan(t, root), "values", []any{true, true, true, true, true, true})
 }
 
 func testModuleSourceSpellings(t *testing.T) {
