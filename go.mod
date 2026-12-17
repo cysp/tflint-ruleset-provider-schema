@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/agext/levenshtein v1.2.3
 	github.com/hashicorp/go-version v1.9.0
-	github.com/hashicorp/hcl/v2 v2.25.0
+	github.com/hashicorp/hcl/v2 v2.26.0
 	github.com/hashicorp/terraform-json v0.29.0
 	github.com/hashicorp/terraform-registry-address v0.5.1
 	github.com/terraform-linters/tflint-plugin-sdk v0.25.0
